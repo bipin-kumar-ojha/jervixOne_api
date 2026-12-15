@@ -1,4 +1,4 @@
-import razorpay from "../config/razorpay.js";
+import { getRazorpayClient, getRazorpayCredentials } from "../config/razorpay.js";
 import { SubscriptionPlan } from "../models/internal/subscriptionPlan.model.js";
 import { OrganizationSubscription } from "../models/internal/organizationSubscription.model.js";
 import { Payment } from "../models/Payment.model.js";
@@ -70,6 +70,8 @@ export const createRazorpayOrder = asyncHandler(async (req, res) => {
     /*
      * Create Razorpay order
      */
+    const razorpay = getRazorpayClient();
+    const { keyId } = getRazorpayCredentials();
     const razorpayOrder = await razorpay.orders.create({
         amount: amountInPaise,
         currency: plan.currency || "INR",
@@ -135,7 +137,7 @@ export const createRazorpayOrder = asyncHandler(async (req, res) => {
             orderId: razorpayOrder.id,
             amount: amountInPaise,
             currency: razorpayOrder.currency,
-            keyId: process.env.RAZORPAY_KEY_ID,
+            keyId,
 
             paymentId: payment._id,
 
@@ -184,10 +186,11 @@ export const verifyRazorpayPayment = asyncHandler(async (req, res) => {
      * IMPORTANT:
      * RAZORPAY_KEY_SECRET must never be sent to Angular/frontend.
      */
+    const { keySecret } = getRazorpayCredentials();
     const generatedSignature = crypto
         .createHmac(
             "sha256",
-            process.env.RAZORPAY_KEY_SECRET
+            keySecret
         )
         .update(`${razorpay_order_id}|${razorpay_payment_id}`)
         .digest("hex");
