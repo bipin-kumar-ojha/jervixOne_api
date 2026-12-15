@@ -1,4 +1,5 @@
 import Organization from "../models/organization.model.js";
+import "../models/location.model.js";
 import { User } from "../models/user.model.js";
 import { Role } from "../models/role.model.js"; // adjust path to your Role model
 import { PERMISSIONS } from "../constants/permissions.js";
@@ -436,5 +437,53 @@ export const getMyOrganization = asyncHandler(async (req, res) => {
   res.status(200).json({
     success: true,
     data: org,
+  });
+});
+
+const escapeRegex = (value = "") => String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+export const buildOrganizationFilters = (query = {}) => {
+  const filter = {};
+  const search = typeof query.search === "string" ? query.search.trim() : "";
+  const platformStatus = typeof query.platformStatus === "string" ? query.platformStatus.trim().toLowerCase() : "";
+  const plan = typeof query.plan === "string" ? query.plan.trim().toLowerCase() : "";
+  const subscriptionStatus = typeof query.subscriptionStatus === "string" ? query.subscriptionStatus.trim().toLowerCase() : "";
+
+  if (search) {
+    const regex = new RegExp(escapeRegex(search), "i");
+    filter.$or = [
+      { name: regex },
+      { displayName: regex },
+      { legalName: regex },
+      { orgCode: regex },
+      { businessEmail: regex },
+      { industry: regex },
+    ];
+  }
+
+  if (platformStatus) filter.platformStatus = platformStatus;
+  if (plan) filter.plan = plan;
+  if (subscriptionStatus) filter.subscriptionStatus = subscriptionStatus;
+
+  return filter;
+};
+
+// ─────────────────────────────────────────
+// GET /api/v1/organizations (and /api/organizations, /api/v1/org/all)
+// List all registered organizations for website admin dashboard
+// ─────────────────────────────────────────
+export const getAllOrganizations = asyncHandler(async (req, res) => {
+  const filter = buildOrganizationFilters(req.query);
+
+  const organizations = await Organization.find(filter)
+    .sort({ createdAt: -1 })
+    .populate("ownerId", "name email")
+    .populate("headOfficeLocationId", "name city")
+    .lean();
+
+  res.status(200).json({
+    success: true,
+    total: organizations.length,
+    data: organizations,
   });
 });

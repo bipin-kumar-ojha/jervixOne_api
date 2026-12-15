@@ -39,7 +39,8 @@ import internalSubscriptionRoutes from "./routes/internal/subscription.routes.js
 import internalPromoRoutes from "./routes/internal/promoCode.routes.js";
 import internalDashboardRoutes from "./routes/internal/dashboard.routes.js";
 import internalAuditRoutes from "./routes/internal/audit.routes.js";
-import { authMiddleware } from "./middlewares/auth.middleware.js";
+import { authMiddleware, requireWebsiteAdmin } from "./middlewares/auth.middleware.js";
+import { getAllOrganizations } from "./controllers/org.controller.js";
 import { requireOrganizationModule } from "./middlewares/moduleAccess.middleware.js";
 import { balanceRouter as leaveBalanceRoutes, policyRouter as leavePolicyRoutes, reportRouter as leaveReportRoutes, settingsRouter as leaveSettingsRoutes, setupRouter as leaveSetupRoutes, typeRouter as leaveTypeRoutes } from "./routes/leaveAdmin.routes.js";
 
@@ -63,6 +64,7 @@ const allowedOrigins = [
   'http://localhost:4200',        // Angular local
   'http://localhost:3500',        // Angular local
   'http://localhost:5173',        // React Vite local
+  'http://localhost:4173',        // Vite preview local
   'http://localhost:3000',        // React local
   'https://jervix.com',           // Website
   'https://www.jervix.com',    // Website with www
@@ -115,6 +117,9 @@ app.use('/api/v1/users', authMiddleware, requireOrganizationModule("users_roles"
 app.use('/api/v1/roles', authMiddleware, requireOrganizationModule("users_roles"), roleRoutes);
 app.use('/api/v1/permissions', authMiddleware, requireOrganizationModule("users_roles"), permissionRoutes);
 app.use("/api/v1/org", orgRoutes);
+const adminOrganizationsAccess = [authMiddleware, requireWebsiteAdmin, getAllOrganizations];
+app.get("/api/v1/organizations", ...adminOrganizationsAccess);
+app.get("/api/organizations", ...adminOrganizationsAccess);
 app.use("/api/v1/internal/auth", internalAuthRoutes);
 app.use("/api/v1/internal/modules", internalModuleRoutes);
 app.use("/api/internal/modules", internalModuleRoutes);

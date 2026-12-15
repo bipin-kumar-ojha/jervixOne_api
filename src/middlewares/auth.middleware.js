@@ -61,3 +61,24 @@ export const authMiddleware = async (req, res, next) => {
     next(error);
   }
 };
+
+const WEBSITE_ADMIN_EMAIL = "admin@jervix.com";
+
+export const requireWebsiteAdmin = async (req, res, next) => {
+  try {
+    let email = req.user?.email;
+
+    if (!email && req.user?._id) {
+      const user = await User.findById(req.user._id).select("email").lean();
+      email = user?.email;
+    }
+
+    if (String(email || "").trim().toLowerCase() !== WEBSITE_ADMIN_EMAIL) {
+      throw new ApiError(403, "Forbidden: admin access required");
+    }
+
+    next();
+  } catch (error) {
+    next(error);
+  }
+};
