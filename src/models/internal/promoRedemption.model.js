@@ -1,0 +1,4 @@
+import mongoose from "mongoose";
+const schema = new mongoose.Schema({ organizationId: { type: mongoose.Schema.Types.ObjectId, ref: "Organization", required: true }, subscriptionId: { type: mongoose.Schema.Types.ObjectId, ref: "OrganizationSubscription", required: true }, promoCodeId: { type: mongoose.Schema.Types.ObjectId, ref: "PromoCode", required: true }, promoCodeSnapshot: { type: mongoose.Schema.Types.Mixed, required: true }, basePrice: Number, discountType: String, discountValue: Number, discountAmount: Number, finalPrice: Number, startedAt: Date, endsAt: Date, remainingCycles: Number, status: { type: String, enum: ["active", "completed", "cancelled"], default: "active" }, createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "InternalAdmin" } }, { timestamps: true });
+schema.index({ organizationId: 1, promoCodeId: 1 });
+export const PromoRedemption = mongoose.model("PromoRedemption", schema);

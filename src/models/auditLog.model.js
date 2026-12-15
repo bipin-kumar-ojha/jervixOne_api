@@ -6,6 +6,11 @@ const auditLogSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
     },
+    internalAdmin: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "InternalAdmin",
+      default: null,
+    },
     organizationId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Organization",

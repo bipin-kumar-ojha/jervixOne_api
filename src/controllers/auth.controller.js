@@ -307,15 +307,13 @@ export const refresh = asyncHandler(async (req, res) => {
 export const logout = asyncHandler(async (req, res) => {
   const userId = req.user._id;
 
-  const hashedToken = crypto
-    .createHash("sha256")
-    .update(req.body.refreshToken)
-    .digest("hex");
-
   await User.updateOne(
     { _id: userId },
     {
-      $pull: { sessions: { token: hashedToken } }
+      // Access tokens carry this version. Incrementing it revokes the current
+      // access token immediately instead of leaving it valid for up to 24 hours.
+      $inc: { tokenVersion: 1 },
+      $set: { sessions: [] },
     }
   );
 

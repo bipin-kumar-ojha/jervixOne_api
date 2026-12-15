@@ -20,6 +20,28 @@ import projectAssignmentRoutes from "./routes/projectAssignment.routes.js";
 import taskRoutes from "./routes/task.routes.js";
 import websiteLeadRoutes from "./routes/websiteLead.routes.js";
 import attendanceRoutes from "./routes/attendance.routes.js";
+import holidayRoutes from "./routes/holiday.routes.js";
+import supportTicketRoutes from "./routes/supportTicket.routes.js";
+import leaveRoutes from "./routes/leave.routes.js";
+import salaryComponentRoutes from "./routes/salaryComponent.routes.js";
+import salaryTemplateRoutes from "./routes/salaryTemplate.routes.js";
+import internalOrganizationRoutes from "./routes/internal/organization.routes.js";
+import internalAuthRoutes from "./routes/internal/auth.routes.js";
+import internalModuleRoutes from "./routes/internal/module.routes.js";
+import internalModuleCategoryRoutes from "./routes/internal/moduleCategory.routes.js";
+import internalPlanModuleRoutes from "./routes/internal/planModule.routes.js";
+import paymentRoutes from "./routes/payment.routes.js";
+
+import moduleRoutes from "./routes/module.routes.js";
+import subscriptionRoutes from "./routes/subscription.routes.js";
+import internalPlanRoutes from "./routes/internal/subscriptionPlan.routes.js";
+import internalSubscriptionRoutes from "./routes/internal/subscription.routes.js";
+import internalPromoRoutes from "./routes/internal/promoCode.routes.js";
+import internalDashboardRoutes from "./routes/internal/dashboard.routes.js";
+import internalAuditRoutes from "./routes/internal/audit.routes.js";
+import { authMiddleware } from "./middlewares/auth.middleware.js";
+import { requireOrganizationModule } from "./middlewares/moduleAccess.middleware.js";
+import { balanceRouter as leaveBalanceRoutes, policyRouter as leavePolicyRoutes, reportRouter as leaveReportRoutes, settingsRouter as leaveSettingsRoutes, setupRouter as leaveSetupRoutes, typeRouter as leaveTypeRoutes } from "./routes/leaveAdmin.routes.js";
 
 const app = express();
 app.disable('x-powered-by');
@@ -39,6 +61,7 @@ app.use((req, res, next) => {
 
 const allowedOrigins = [
   'http://localhost:4200',        // Angular local
+  'http://localhost:3500',        // Angular local
   'http://localhost:5173',        // React Vite local
   'http://localhost:3000',        // React local
   'https://jervix.com',           // Website
@@ -84,21 +107,58 @@ app.use(express.json({ limit: '10kb' }));
 
 
 
-app.use('/api/v1/auth', authRoutes);
-app.use('/api/v1/users', userRoutes);
-app.use('/api/v1/roles', roleRoutes);
-app.use('/api/v1/permissions', permissionRoutes);
+app.use("/api/v1/auth", authRoutes);
+app.use("/api/v1/modules", moduleRoutes);
+app.use("/api/modules", moduleRoutes);
+app.use("/api/organization/modules", moduleRoutes);
+app.use('/api/v1/users', authMiddleware, requireOrganizationModule("users_roles"), userRoutes);
+app.use('/api/v1/roles', authMiddleware, requireOrganizationModule("users_roles"), roleRoutes);
+app.use('/api/v1/permissions', authMiddleware, requireOrganizationModule("users_roles"), permissionRoutes);
 app.use("/api/v1/org", orgRoutes);
-app.use("/api/v1/employees",employeeRoutes);
-app.use("/api/v1/designations", designationRoutes);
-app.use("/api/v1/departments", departmentRoutes);
-app.use("/api/v1/teams", teamRoutes);
-app.use("/api/v1/projects", projectRoutes);
-app.use("/api/v1/project-assignments", projectAssignmentRoutes);
-app.use("/api/v1/tasks", taskRoutes);
-app.use("/api/v1/attendance", attendanceRoutes);
+app.use("/api/v1/internal/auth", internalAuthRoutes);
+app.use("/api/v1/internal/modules", internalModuleRoutes);
+app.use("/api/internal/modules", internalModuleRoutes);
+app.use("/api/v1/internal/module-categories", internalModuleCategoryRoutes);
+app.use("/api/internal/module-categories", internalModuleCategoryRoutes);
+app.use("/api/v1/internal/organizations", internalOrganizationRoutes);
+
+app.use("/api/internal/organizations", internalOrganizationRoutes);
+app.use("/api/v1/internal/plans", internalPlanModuleRoutes);
+app.use("/api/internal/plans", internalPlanModuleRoutes);
+app.use("/api/v1/internal/subscription-plans", internalPlanModuleRoutes);
+app.use("/api/internal/subscription-plans", internalPlanModuleRoutes);
+app.use("/api/v1/internal/subscription-plans", internalPlanRoutes);
+app.use("/api/internal/subscription-plans", internalPlanRoutes);
+app.use("/api/v1/internal/subscriptions", internalSubscriptionRoutes);
+app.use("/api/v1/internal/promo-codes", internalPromoRoutes);
+app.use("/api/v1/internal/dashboard", internalDashboardRoutes);
+app.use("/api/v1/internal/audit-logs", internalAuditRoutes);
+app.use("/api/v1/subscription", subscriptionRoutes);
+const tenantModule = (key) => [authMiddleware, requireOrganizationModule(key)];
+app.use("/api/v1/employees", ...tenantModule("employees"), employeeRoutes);
+app.use("/api/v1/designations", ...tenantModule("organization_structure"), designationRoutes);
+app.use("/api/v1/departments", ...tenantModule("organization_structure"), departmentRoutes);
+app.use("/api/v1/teams", ...tenantModule("organization_structure"), teamRoutes);
+app.use("/api/v1/projects", ...tenantModule("projects"), projectRoutes);
+app.use("/api/v1/project-assignments", ...tenantModule("projects"), projectAssignmentRoutes);
+app.use("/api/v1/tasks", ...tenantModule("projects"), taskRoutes);
+app.use("/api/v1/attendance", ...tenantModule("attendance"), attendanceRoutes);
+app.use("/api/v1/holidays", ...tenantModule("holidays"), holidayRoutes);
+app.use("/api/v1/support", ...tenantModule("support"), supportTicketRoutes);
+app.use("/api/v1/leaves", ...tenantModule("leave"), leaveRoutes);
+app.use("/api/payroll/salary-components", ...tenantModule("payroll"), salaryComponentRoutes);
+app.use("/api/payroll/salary-templates", ...tenantModule("payroll"), salaryTemplateRoutes);
+app.use("/api/v1/leave-management", ...tenantModule("leave"), leaveSetupRoutes);
+app.use("/api/v1/leave-types", ...tenantModule("leave"), leaveTypeRoutes);
+app.use("/api/v1/leave-policies", ...tenantModule("leave"), leavePolicyRoutes);
+app.use("/api/v1/leave-balances", ...tenantModule("leave"), leaveBalanceRoutes);
+app.use("/api/v1/leave-settings", ...tenantModule("leave"), leaveSettingsRoutes);
+app.use("/api/v1/leave-reports", ...tenantModule("leave"), leaveReportRoutes);
+app.use("/api/holidays", ...tenantModule("holidays"), holidayRoutes);
 app.use("/api/v1/website-leads", websiteLeadRoutes);
 app.use("/api/website-leads", websiteLeadRoutes);
+app.use("/api/v1/payments", paymentRoutes);
+app.use("/api/v1", (req, res) => res.status(404).json({ success: false, message: "API route not found." }));
 app.use(errorMiddleware);
 
 export default app;

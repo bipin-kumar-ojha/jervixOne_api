@@ -1,0 +1,8 @@
+import mongoose from "mongoose";
+const schema = new mongoose.Schema({
+  organizationId: { type: mongoose.Schema.Types.ObjectId, ref: "Organization", required: true }, name: { type: String, required: true, trim: true, maxlength: 100 }, code: { type: String, required: true, uppercase: true, trim: true, maxlength: 20 }, description: { type: String, trim: true, maxlength: 500, default: "" }, color: { type: String, match: /^#[0-9A-Fa-f]{6}$/, default: "#3B82F6" },
+  isPaid: { type: Boolean, default: true }, allowHalfDay: { type: Boolean, default: true }, requiresAttachment: { type: Boolean, default: false }, minimumDaysPerRequest: { type: Number, default: 0.5, min: 0.5 }, maximumDaysPerRequest: { type: Number, default: 365, min: 0.5 }, noticePeriodDays: { type: Number, default: 0, min: 0 }, allowPastDateApplication: { type: Boolean, default: false }, negativeBalanceAllowed: { type: Boolean, default: false }, isActive: { type: Boolean, default: true }, createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true }, updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+}, { timestamps: true, optimisticConcurrency: true });
+schema.index({ organizationId: 1, code: 1 }, { unique: true }); schema.index({ organizationId: 1, isActive: 1, name: 1 });
+schema.pre("validate", function () { if (!Number.isInteger(this.minimumDaysPerRequest * 2) || !Number.isInteger(this.maximumDaysPerRequest * 2)) this.invalidate("minimumDaysPerRequest", "Leave durations must use 0.5-day increments"); if (this.maximumDaysPerRequest < this.minimumDaysPerRequest) this.invalidate("maximumDaysPerRequest", "Maximum days must be at least minimum days"); });
+export const LeaveType = mongoose.model("LeaveType", schema);

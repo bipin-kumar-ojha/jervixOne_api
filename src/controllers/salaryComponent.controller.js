@@ -1,0 +1,16 @@
+import { ApiError } from "../utils/ApiError.js";
+import { asyncHandler } from "../utils/asyncHandler.js";
+import { logAudit } from "../services/audit.service.js";
+import * as components from "../services/salaryComponent.service.js";
+
+const organizationId = (req) => { if (!req.user?.organizationId) throw new ApiError(400, "No organization linked to your account."); return req.user.organizationId; };
+const send = (res, data, message, status = 200, extra = {}) => res.status(status).json({ success: true, ...(message && { message }), data, ...extra });
+
+export const create = asyncHandler(async (req, res) => { const orgId = organizationId(req); const data = await components.create(orgId, req.user._id, req.body); await logAudit({ userId: req.user._id, organizationId: orgId, action: "salary_component.created", resource: "salary_component", resourceId: data.id, metadata: { after: data }, req }); send(res, data, "Salary component created successfully.", 201); });
+export const list = asyncHandler(async (req, res) => { const result = await components.list(organizationId(req), req.query); send(res, result.data, "Salary components fetched successfully.", 200, { pagination: result.pagination }); });
+export const getOne = asyncHandler(async (req, res) => send(res, await components.getOne(organizationId(req), req.params.id), "Salary component fetched successfully."));
+export const update = asyncHandler(async (req, res) => { const orgId = organizationId(req); const result = await components.update(orgId, req.user._id, req.params.id, req.body); await logAudit({ userId: req.user._id, organizationId: orgId, action: "salary_component.updated", resource: "salary_component", resourceId: req.params.id, metadata: { before: result.before, after: result.data, changedFields: Object.keys(req.body) }, req }); send(res, result.data, "Salary component updated successfully."); });
+export const updateStatus = asyncHandler(async (req, res) => { const orgId = organizationId(req); const result = await components.updateStatus(orgId, req.user._id, req.params.id, req.body.status, req.body.reason); const action = req.body.status === "active" ? "salary_component.activated" : "salary_component.deactivated"; await logAudit({ userId: req.user._id, organizationId: orgId, action, resource: "salary_component", resourceId: req.params.id, metadata: { before: result.before, after: result.data }, req }); send(res, result.data, `Salary component ${req.body.status === "active" ? "activated" : "deactivated"} successfully.`); });
+export const options = asyncHandler(async (req, res) => send(res, await components.options(organizationId(req), req.query), "Salary component options fetched successfully."));
+export const setup = asyncHandler(async (req, res) => { const orgId = organizationId(req); const result = await components.setupDefaults(orgId, req.user._id); await logAudit({ userId: req.user._id, organizationId: orgId, action: "salary_component.defaults_initialized", resource: "salary_component", metadata: { createdCount: result.createdCount, existingCount: result.existingCount }, req }); send(res, result.data, "Default salary components initialized successfully.", result.createdCount ? 201 : 200, { createdCount: result.createdCount, existingCount: result.existingCount }); });
+

@@ -11,7 +11,8 @@ export const logAudit = async ({
 }) => {
   try {
     await AuditLog.create({
-      user: userId,
+      user: req?.internalAdmin ? null : userId,
+      internalAdmin: req?.internalAdmin?._id ?? null,
       organizationId: organizationId ?? req?.user?.organizationId ?? null,
       action,
       resource,

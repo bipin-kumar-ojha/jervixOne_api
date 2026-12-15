@@ -11,12 +11,16 @@ import { validateObjectId } from "../middlewares/validateObjectId.js";
 import { authMiddleware } from "../middlewares/auth.middleware.js";
 import { requirePermission } from "../middlewares/rbac.middleware.js";
 import { PERMISSIONS } from "../constants/permissions.js";
+import { subscriptionAccessMiddleware } from "../middlewares/subscriptionAccess.middleware.js";
+import { checkSubscriptionLimit } from "../middlewares/subscriptionLimit.middleware.js";
 
 const router = express.Router();
 
 router.post(
   "/",
   authMiddleware,
+  subscriptionAccessMiddleware,
+  checkSubscriptionLimit("users"),
   requirePermission(PERMISSIONS.USERS_CREATE),
   createUser
 );

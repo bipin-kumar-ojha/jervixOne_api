@@ -1,0 +1,9 @@
+export const SALARY_COMPONENT_CATEGORIES = ["earning", "deduction", "employer_contribution"];
+export const SALARY_COMPONENT_CALCULATION_TYPES = ["fixed", "percentage", "variable", "formula_placeholder"];
+export const SALARY_COMPONENT_PERCENTAGE_BASES = ["none", "basic", "gross", "ctc", "custom"];
+export const SALARY_COMPONENT_STATUTORY_TYPES = ["none", "pf", "esi", "professional_tax", "tds", "gratuity", "bonus", "other"];
+export const SALARY_COMPONENT_ATTENDANCE_LINK_TYPES = ["none", "loss_of_pay", "late_deduction", "overtime", "absent_deduction", "short_hours"];
+export const SALARY_COMPONENT_STATUSES = ["active", "inactive"];
+export const SALARY_COMPONENT_CODE_PATTERN = /^[A-Z][A-Z0-9_]*$/;
+export const SALARY_TEMPLATE_STATUSES = ["active", "inactive"];
+export const SALARY_TEMPLATE_CODE_PATTERN = /^[A-Z][A-Z0-9_]*$/;

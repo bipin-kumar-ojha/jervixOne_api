@@ -1,0 +1,3 @@
+import Organization from "../models/organization.model.js";
+import { ApiError } from "../utils/ApiError.js";
+export const organizationAccessMiddleware = async (req, res, next) => { try { const org = await Organization.findById(req.user?.organizationId).select("platformStatus").lean(); if (!org) throw new ApiError(404, "Organization not found"); if (org.platformStatus === "suspended") throw new ApiError(403, "Organization is suspended", true, "ORGANIZATION_SUSPENDED"); if (org.platformStatus === "cancelled") throw new ApiError(403, "Organization is cancelled", true, "ORGANIZATION_CANCELLED"); req.organization = org; next(); } catch (e) { next(e); } };

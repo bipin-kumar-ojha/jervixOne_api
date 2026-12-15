@@ -17,3 +17,15 @@ export const loginRateLimiter = rateLimit({
     message: "Too many login attempts. Please try again later.",
   },
 });
+
+export const companyUploadRateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => String(req.user?._id || ipKeyGenerator(req)),
+  message: {
+    success: false,
+    message: "Too many upload attempts. Please try again later.",
+  },
+});

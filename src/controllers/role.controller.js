@@ -2,6 +2,21 @@ import { Role } from "../models/role.model.js";
 import { User } from "../models/user.model.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { ApiError } from "../utils/ApiError.js";
+import { PERMISSIONS } from "../constants/permissions.js";
+
+const effectivePermissions = (role) => role?.isSystem
+  ? Object.values(PERMISSIONS)
+  : role?.permissions || [];
+
+const serializeRole = (role) => ({
+  id: role._id,
+  name: role.name,
+  description: role.description,
+  permissions: effectivePermissions(role),
+  isSystem: Boolean(role.isSystem),
+  canModify: !role.isSystem,
+  createdAt: role.createdAt,
+});
 
 /* ============================
    Create Role
@@ -48,13 +63,7 @@ export const createRole = asyncHandler(async (req, res) => {
   res.status(201).json({
     success: true,
     message: "Role created successfully",
-    data: {
-      id: role._id,
-      name: role.name,
-      description: role.description,
-      permissions: role.permissions,
-      isSystem: role.isSystem,
-    },
+    data: serializeRole(role),
   });
 });
 
@@ -75,14 +84,7 @@ export const getRoles = asyncHandler(async (req, res) => {
 
   res.status(200).json({
     success: true,
-    data: roles.map((r) => ({
-      id: r._id,
-      name: r.name,
-      description: r.description,
-      permissions: r.permissions,
-      isSystem: r.isSystem,
-      createdAt: r.createdAt,
-    })),
+    data: roles.map(serializeRole),
   });
 });
 
@@ -106,7 +108,7 @@ export const getRoleById = asyncHandler(async (req, res) => {
 
   res.status(200).json({
     success: true,
-    data: role,
+    data: serializeRole(role),
   });
 });
 
@@ -177,13 +179,7 @@ export const updateRole = asyncHandler(async (req, res) => {
   res.status(200).json({
     success: true,
     message: "Role updated successfully",
-    data: {
-      id: role._id,
-      name: role.name,
-      description: role.description,
-      permissions: role.permissions,
-      isSystem: role.isSystem,
-    },
+    data: serializeRole(role),
   });
 });
 

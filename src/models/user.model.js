@@ -36,6 +36,12 @@ const userSchema = new mongoose.Schema(
       ref: "Organization",
       index: true,
     },
+    employeeId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Employee",
+      default: null,
+      index: true,
+    },
 
     isActive: {
       type: Boolean,

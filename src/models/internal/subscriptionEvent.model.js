@@ -1,0 +1,4 @@
+import mongoose from "mongoose";
+const schema = new mongoose.Schema({ organizationId: { type: mongoose.Schema.Types.ObjectId, ref: "Organization", required: true }, subscriptionId: { type: mongoose.Schema.Types.ObjectId, ref: "OrganizationSubscription", required: true }, eventType: { type: String, required: true }, previousState: mongoose.Schema.Types.Mixed, newState: mongoose.Schema.Types.Mixed, reason: String, performedBy: { type: mongoose.Schema.Types.ObjectId, ref: "InternalAdmin" }, performedByType: { type: String, enum: ["internal", "system"], default: "internal" } }, { timestamps: { createdAt: true, updatedAt: false } });
+schema.pre(["updateOne", "updateMany", "findOneAndUpdate", "deleteOne", "deleteMany", "findOneAndDelete"], function () { throw new Error("Subscription events are immutable"); });
+export const SubscriptionEvent = mongoose.model("SubscriptionEvent", schema);

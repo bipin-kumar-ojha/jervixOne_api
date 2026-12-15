@@ -9,6 +9,8 @@ import { logAudit } from "../services/audit.service.js";
 import { welcomeTemplate } from "../utils/welcome.template.js";
 import { sendEmail } from "../services/mail.service.js";
 import { newOrgNotificationTemplate } from "../utils/newOrgNotification.template.js";
+import { OrganizationSubscription } from "../models/internal/organizationSubscription.model.js";
+import { provisionFreeSubscription } from "../services/internal/freeSubscription.service.js";
 
 const defaultRoles = [
   {
@@ -47,6 +49,13 @@ const defaultRoles = [
       PERMISSIONS.TEAMS_CREATE,
       PERMISSIONS.AUDIT_VIEW,
       PERMISSIONS.ACTIVITY_LOGS_VIEW,
+      ...Object.values(PERMISSIONS).filter((permission) => permission.startsWith("attendance.")),
+      ...Object.values(PERMISSIONS).filter((permission) => permission.startsWith("leave.")),
+      PERMISSIONS.HOLIDAYS_VIEW,
+      PERMISSIONS.HOLIDAYS_CREATE,
+      PERMISSIONS.HOLIDAYS_UPDATE,
+      PERMISSIONS.HOLIDAYS_DELETE,
+      ...Object.values(PERMISSIONS).filter((permission) => permission.startsWith("companyProfile.") || permission.startsWith("locations.")),
     ],
   },
   {
@@ -64,8 +73,22 @@ const defaultRoles = [
       PERMISSIONS.TASK_MANAGEMENT_VIEW,
       PERMISSIONS.TASK_ASSIGNMENTS_VIEW,
       PERMISSIONS.TEAMS_VIEW,
+      PERMISSIONS.HOLIDAYS_VIEW,
+      PERMISSIONS.COMPANY_PROFILE_VIEW,
+      PERMISSIONS.LOCATIONS_VIEW,
       PERMISSIONS.TEAMS_CREATE,
       PERMISSIONS.TEAMS_UPDATE,
+      PERMISSIONS.ATTENDANCE_VIEW,
+      PERMISSIONS.ATTENDANCE_APPROVE,
+      PERMISSIONS.ATTENDANCE_REJECT,
+      PERMISSIONS.ATTENDANCE_SETTINGS_VIEW,
+      PERMISSIONS.LEAVE_VIEW_TEAM,
+      PERMISSIONS.LEAVE_APPROVE,
+      PERMISSIONS.LEAVE_REJECT,
+      PERMISSIONS.LEAVE_TYPE_VIEW,
+      PERMISSIONS.LEAVE_POLICY_VIEW,
+      PERMISSIONS.LEAVE_BALANCE_VIEW,
+      PERMISSIONS.LEAVE_SETTINGS_VIEW,
     ],
   },
   {
@@ -78,6 +101,18 @@ const defaultRoles = [
       PERMISSIONS.TASK_MANAGEMENT_VIEW,
       PERMISSIONS.TASK_ASSIGNMENTS_VIEW,
       PERMISSIONS.TEAMS_VIEW,
+      PERMISSIONS.HOLIDAYS_VIEW,
+      PERMISSIONS.COMPANY_PROFILE_VIEW,
+      PERMISSIONS.LOCATIONS_VIEW,
+      PERMISSIONS.ATTENDANCE_VIEW_OWN,
+      PERMISSIONS.ATTENDANCE_CHECKIN,
+      PERMISSIONS.ATTENDANCE_CHECKOUT,
+      PERMISSIONS.ATTENDANCE_BREAK,
+      PERMISSIONS.ATTENDANCE_REQUEST_CORRECTION,
+      PERMISSIONS.ATTENDANCE_SETTINGS_VIEW,
+      PERMISSIONS.LEAVE_VIEW_OWN,
+      PERMISSIONS.LEAVE_APPLY,
+      PERMISSIONS.LEAVE_WITHDRAW,
     ],
   },
   {
@@ -101,6 +136,12 @@ const defaultRoles = [
       PERMISSIONS.DESIGNATION_DELETE,
       PERMISSIONS.INVITATIONS_VIEW,
       PERMISSIONS.TEAMS_VIEW,
+      PERMISSIONS.HOLIDAYS_VIEW,
+      PERMISSIONS.HOLIDAYS_CREATE,
+      PERMISSIONS.HOLIDAYS_UPDATE,
+      PERMISSIONS.HOLIDAYS_DELETE,
+      ...Object.values(PERMISSIONS).filter((permission) => permission.startsWith("attendance.")),
+      ...Object.values(PERMISSIONS).filter((permission) => permission.startsWith("leave.")),
     ],
   },
 ];
@@ -135,7 +176,7 @@ const ensureRoleIndexes = () => {
   return roleIndexPromise;
 };
 
-const createDefaultRolesForOrganization = async (organizationId) => {
+export const createDefaultRolesForOrganization = async (organizationId) => {
   await ensureRoleIndexes();
 
   return Promise.all(defaultRoles.map((role) => {
@@ -201,10 +242,13 @@ export const registerOrganization = asyncHandler(async (req, res) => {
       organizationId: org._id,
       isActive: true,
     });
+    await provisionFreeSubscription(org._id);
   } catch (userError) {
     // Clean up all partially provisioned organization data on failure.
     await Promise.all([
+      User.deleteMany({ organizationId: org._id }),
       Role.deleteMany({ organizationId: org._id }),
+      OrganizationSubscription.deleteMany({ organizationId: org._id }),
       Organization.findByIdAndDelete(org._id),
     ]);
     throw userError;

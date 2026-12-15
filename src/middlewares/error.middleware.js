@@ -1,5 +1,5 @@
 export const errorMiddleware = (err, req, res, next) => {
-  const statusCode = err.statusCode || 500;
+  const statusCode = err.statusCode || (err.code === "LIMIT_FILE_SIZE" ? 413 : 500);
 
   console.error({
     brand: "Jervix",
@@ -17,6 +17,7 @@ export const errorMiddleware = (err, req, res, next) => {
     brand: "Jervix",
     service: "Jervix Auth API",
     requestId: req.id,
-    message: err.message
+    message: err.message,
+    ...(err.code && { code: err.code })
   });
 };
