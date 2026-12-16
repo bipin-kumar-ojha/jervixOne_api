@@ -16,6 +16,7 @@ import * as company from "../controllers/companyProfile.controller.js";
 import { companyUploadRateLimiter } from "../middlewares/rateLimit.middleware.js";
 import { requireOrganizationModule } from "../middlewares/moduleAccess.middleware.js";
 import { myModules } from "../controllers/module.controller.js";
+import { isValidMobileNumber } from "../utils/mobile.util.js";
 
 const router = express.Router();
 
@@ -26,6 +27,22 @@ router.post(
     body("orgName").notEmpty().withMessage("Organization name is required"),
     body("adminName").notEmpty().withMessage("Admin name is required"),
     body("adminEmail").isEmail().withMessage("Valid email required"),
+    body("adminMobile")
+      .isString()
+      .withMessage("Admin mobile number is required")
+      .bail()
+      .trim()
+      .notEmpty()
+      .withMessage("Admin mobile number is required")
+      .bail()
+      .custom((value) => {
+        if (!isValidMobileNumber(value)) {
+          throw new Error(
+            "Valid mobile number is required (7 to 15 digits; only digits, spaces, -, (, ), and optional leading + allowed)"
+          );
+        }
+        return true;
+      }),
     body("adminPassword")
       .isLength({ min: 8 })
       .withMessage("Password must be at least 8 characters"),

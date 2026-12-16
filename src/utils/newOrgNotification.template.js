@@ -2,6 +2,7 @@ export const newOrgNotificationTemplate = ({
   orgName,
   adminName,
   adminEmail,
+  adminMobile,
   orgCode,
   createdAt,
 }) => {
@@ -62,6 +63,13 @@ export const newOrgNotificationTemplate = ({
                     <td style="font-size:13px; color:#6b7280; padding:6px 0;">Admin Email</td>
                     <td style="font-size:13px; color:#111827; font-weight:500;">${adminEmail}</td>
                   </tr>
+
+                  ${adminMobile ? `
+                  <tr>
+                    <td style="font-size:13px; color:#6b7280; padding:6px 0;">Admin Mobile</td>
+                    <td style="font-size:13px; color:#111827; font-weight:500;">${adminMobile}</td>
+                  </tr>
+                  ` : ""}
 
                   <tr>
                     <td style="font-size:13px; color:#6b7280; padding:6px 0;">Organization Code</td>

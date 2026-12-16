@@ -12,6 +12,7 @@ import { sendEmail } from "../services/mail.service.js";
 import { newOrgNotificationTemplate } from "../utils/newOrgNotification.template.js";
 import { OrganizationSubscription } from "../models/internal/organizationSubscription.model.js";
 import { provisionFreeSubscription } from "../services/internal/freeSubscription.service.js";
+import { isValidMobileNumber, normalizeMobileNumber } from "../utils/mobile.util.js";
 
 const defaultRoles = [
   {
@@ -203,18 +204,34 @@ export const createDefaultRolesForOrganization = async (organizationId) => {
 // Public route — no auth required
 // ─────────────────────────────────────────
 export const registerOrganization = asyncHandler(async (req, res) => {
-  const { orgName, adminName, adminEmail, adminPassword } = req.body;
+  const { orgName, adminName, adminEmail, adminMobile, adminPassword } = req.body;
+  const normalizedEmail = adminEmail.toLowerCase().trim();
+  const normalizedMobile = normalizeMobileNumber(adminMobile);
 
-  const existingUser = await User.findOne({ 
-    email: adminEmail.toLowerCase().trim() 
-  });
-  if (existingUser) {
+  if (!isValidMobileNumber(adminMobile)) {
+    throw new ApiError(
+      400,
+      "Valid mobile number is required (7 to 15 digits; only digits, spaces, -, (, ), and optional leading + allowed)"
+    );
+  }
+
+  const [existingByEmail, existingByMobile] = await Promise.all([
+    User.findOne({ email: normalizedEmail }).lean(),
+    User.findOne({ mobile: normalizedMobile, isDeleted: false }).lean(),
+  ]);
+
+  if (existingByEmail) {
     throw new ApiError(409, "An account with this email already exists");
+  }
+
+  if (existingByMobile) {
+    throw new ApiError(409, "An account with this mobile number already exists");
   }
 
   // Create org first
   const org = await Organization.create({
     name: orgName.trim(),
+    phone: normalizedMobile,
     orgCode: generateOrgCode(),
     activationCode: generateActivationCode(),
     subscriptionStatus: "inactive",
@@ -237,7 +254,8 @@ export const registerOrganization = asyncHandler(async (req, res) => {
 
     adminUser = await User.create({
       name: adminName.trim(),
-      email: adminEmail.toLowerCase().trim(),
+      email: normalizedEmail,
+      mobile: normalizedMobile,
       password: adminPassword,
       role: adminRole._id,
       organizationId: org._id,
@@ -252,6 +270,16 @@ export const registerOrganization = asyncHandler(async (req, res) => {
       OrganizationSubscription.deleteMany({ organizationId: org._id }),
       Organization.findByIdAndDelete(org._id),
     ]);
+
+    if (userError?.code === 11000) {
+      if (userError?.keyPattern?.mobile || userError?.keyValue?.mobile) {
+        throw new ApiError(409, "An account with this mobile number already exists");
+      }
+      if (userError?.keyPattern?.email || userError?.keyValue?.email) {
+        throw new ApiError(409, "An account with this email already exists");
+      }
+    }
+
     throw userError;
   }
 
@@ -277,6 +305,7 @@ export const registerOrganization = asyncHandler(async (req, res) => {
         orgName: org.name,
         adminName: adminUser.name,
         adminEmail: adminUser.email,
+        adminMobile: adminUser.mobile,
         orgCode: org.orgCode,
         createdAt: new Date().toLocaleString(),
       }),
@@ -307,6 +336,7 @@ export const registerOrganization = asyncHandler(async (req, res) => {
         id: adminUser._id,
         name: adminUser.name,
         email: adminUser.email,
+        mobile: adminUser.mobile,
       },
     },
   });

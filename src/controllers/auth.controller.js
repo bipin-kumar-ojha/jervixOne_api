@@ -31,7 +31,7 @@ export const login = asyncHandler(async (req, res) => {
     isDeleted: false,
   })
     .select(
-      "+password name email role organizationId tokenVersion " +
+      "+password name email mobile role organizationId tokenVersion " +
       "loginAttempts lockUntil"
     )
     .populate("role", "name permissions isSystem")
@@ -144,6 +144,7 @@ await logAudit({
       id: user._id,
       name: user.name,
       email: user.email,
+      mobile: user.mobile ?? null,
       role: {
         id: user.role._id,
         name: user.role.name,

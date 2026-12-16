@@ -20,6 +20,17 @@ const userSchema = new mongoose.Schema(
       index: true,
     },
 
+    mobile: {
+      type: String,
+      trim: true,
+      default: null,
+      set: (value) => {
+        if (value === undefined || value === null) return null;
+        const trimmed = String(value).trim();
+        return trimmed ? trimmed : null;
+      },
+    },
+
     password: {
       type: String,
       required: true,
@@ -143,5 +154,15 @@ userSchema.set("toJSON", {
 
 userSchema.index({ organizationId: 1, isDeleted: 1, createdAt: -1 });
 userSchema.index({ organizationId: 1, role: 1, isDeleted: 1 });
+userSchema.index(
+  { mobile: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      isDeleted: false,
+      mobile: { $type: "string" },
+    },
+  },
+);
 
 export const User = mongoose.model("User", userSchema);
