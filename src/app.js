@@ -21,6 +21,7 @@ import taskRoutes from "./routes/task.routes.js";
 import websiteLeadRoutes from "./routes/websiteLead.routes.js";
 import demoRequestRoutes from "./routes/demoRequest.routes.js";
 import partnerRoutes from "./routes/partner.routes.js";
+import campaignRoutes from "./routes/campaign.routes.js";
 import attendanceRoutes from "./routes/attendance.routes.js";
 import holidayRoutes from "./routes/holiday.routes.js";
 import supportTicketRoutes from "./routes/supportTicket.routes.js";
@@ -107,7 +108,14 @@ app.use(globalRateLimiter);
 
 
 app.use(requestIdMiddleware);
-app.use(express.json({ limit: '10kb' }));
+const defaultJsonParser = express.json({ limit: "10kb" });
+const campaignJsonParser = express.json({ limit: "2mb" });
+app.use((req, res, next) => {
+  if (req.path.startsWith("/api/v1/campaigns") || req.path.startsWith("/api/campaigns")) {
+    return campaignJsonParser(req, res, next);
+  }
+  return defaultJsonParser(req, res, next);
+});
 
 
 
@@ -168,6 +176,8 @@ app.use("/api/v1/demo-requests", demoRequestRoutes);
 app.use("/api/demo-requests", demoRequestRoutes);
 app.use("/api/v1/partners", partnerRoutes);
 app.use("/api/partners", partnerRoutes);
+app.use("/api/v1/campaigns", campaignRoutes);
+app.use("/api/campaigns", campaignRoutes);
 app.use("/api/v1/payments", paymentRoutes);
 app.use("/api/v1", (req, res) => res.status(404).json({ success: false, message: "API route not found." }));
 app.use(errorMiddleware);

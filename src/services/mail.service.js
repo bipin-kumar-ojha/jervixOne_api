@@ -5,12 +5,20 @@ import dotenv from "dotenv";
 
 dotenv.config({ quiet: true });
 
-const sendgridApiKey = process.env.SENDGRID_API_KEY;
+const getSendgridKey = () => process.env.SENDGRID_API_KEY;
+let configuredSendgridKey;
 let smtpTransporter;
 
-if (sendgridApiKey) {
-  sgMail.setApiKey(sendgridApiKey);
-}
+const ensureSendgridApiKey = () => {
+  const key = getSendgridKey();
+  if (!key) {
+    throw new Error("SENDGRID_API_KEY is not configured");
+  }
+  if (configuredSendgridKey !== key) {
+    sgMail.setApiKey(key);
+    configuredSendgridKey = key;
+  }
+};
 
 const hasSmtpConfig = () => {
   return Boolean(
@@ -19,18 +27,41 @@ const hasSmtpConfig = () => {
   );
 };
 
-const getSender = (fromName) => {
-  const from = process.env.MAIL_FROM;
+const getSender = (fromName, from) => {
+  if (from) {
+    if (typeof from === "object" && from.email) {
+      return {
+        email: from.email,
+        ...(from.name || fromName ? { name: from.name || fromName } : {}),
+      };
+    }
 
-  if (!fromName) return from;
+    if (typeof from === "string") {
+      if (!fromName) return from;
+      const emailMatch = from.match(/<([^>]+)>/);
+      const email = emailMatch?.[1] || from;
+      return { email, name: fromName };
+    }
+  }
 
-  const emailMatch = from?.match(/<([^>]+)>/);
-  const email = emailMatch?.[1] || from;
+  const envFrom = process.env.MAIL_FROM;
+
+  if (!fromName) return envFrom;
+
+  const emailMatch = envFrom?.match(/<([^>]+)>/);
+  const email = emailMatch?.[1] || envFrom;
 
   return {
     email,
     name: fromName,
   };
+};
+
+const toSmtpFrom = (sender) => {
+  if (sender && typeof sender === "object" && sender.email) {
+    return sender.name ? { name: sender.name, address: sender.email } : sender.email;
+  }
+  return sender;
 };
 
 const getSmtpTransporter = () => {
@@ -65,18 +96,16 @@ const getSmtpTransporter = () => {
   return smtpTransporter;
 };
 
-const getMailMessage = ({ to, subject, html, fromName, replyTo }) => ({
+const getMailMessage = ({ to, subject, html, from, fromName, replyTo }) => ({
   to,
-  from: getSender(fromName),
+  from: getSender(fromName, from),
   replyTo: replyTo || "support@jervix.com",
   subject,
   html,
 });
 
 const sendWithSendGrid = async (message) => {
-  if (!sendgridApiKey) {
-    throw new Error("SENDGRID_API_KEY is not configured");
-  }
+  ensureSendgridApiKey();
 
   const response = await sgMail.send(message);
 
@@ -88,17 +117,20 @@ const sendWithSmtp = async (message) => {
     throw new Error("SMTP_HOST/SMTP_PORT or MAIL_HOST/MAIL_PORT are not configured");
   }
 
-  const response = await getSmtpTransporter().sendMail(message);
+  const response = await getSmtpTransporter().sendMail({
+    ...message,
+    from: toSmtpFrom(message.from),
+  });
 
   return response;
 };
 
-export const sendEmail = async ({ to, subject, html, fromName, replyTo }) => {
-  if (!process.env.MAIL_FROM) {
+export const sendEmail = async ({ to, subject, html, from, fromName, replyTo }) => {
+  if (!from && !process.env.MAIL_FROM) {
     throw new Error("MAIL_FROM is not configured");
   }
 
-  const message = getMailMessage({ to, subject, html, fromName, replyTo });
+  const message = getMailMessage({ to, subject, html, from, fromName, replyTo });
 
   try {
     return await sendWithSendGrid(message);
