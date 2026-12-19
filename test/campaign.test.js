@@ -3,7 +3,6 @@ import http from "node:http";
 import { PassThrough } from "node:stream";
 import test from "node:test";
 import jwt from "jsonwebtoken";
-import sgMail from "@sendgrid/mail";
 
 process.env.NODE_ENV ||= "test";
 process.env.PORT ||= "0";
@@ -15,7 +14,7 @@ process.env.JWT_REFRESH_EXPIRES_IN ||= "7d";
 process.env.CLOUDINARY_CLOUD_NAME ||= "test-cloud";
 process.env.CLOUDINARY_API_KEY ||= "test-key";
 process.env.CLOUDINARY_API_SECRET ||= "test-secret";
-process.env.SENDGRID_API_KEY ||= "SG.test-key";
+process.env.BREVO_API_KEY ||= "xkeysib-test-key";
 process.env.MAIL_FROM ||= "Jervix <info@jervix.com>";
 
 const { default: app } = await import("../src/app.js");
@@ -384,13 +383,22 @@ test("GET/POST/DELETE /api/v1/campaigns/templates handle seeding, creation, and 
   }
 });
 
-test("POST /api/v1/campaigns/test merges sample tags and sends test email", async () => {
+test("POST /api/v1/campaigns/test merges sample tags and sends test email via Brevo API", async () => {
   const restoreAdmin = mockUserFindOne(adminUserRecord);
-  const originalSgSend = sgMail.send;
-  const sentMessages = [];
-  sgMail.send = async (msg) => {
-    sentMessages.push(msg);
-    return [{ statusCode: 202 }];
+  const originalFetch = globalThis.fetch;
+  const prevBrevoKey = process.env.BREVO_API_KEY;
+  process.env.BREVO_API_KEY = "xkeysib-test-key";
+  const sentRequests = [];
+  globalThis.fetch = async (url, options) => {
+    sentRequests.push({
+      url,
+      headers: options.headers,
+      body: JSON.parse(options.body),
+    });
+    return new Response(JSON.stringify({ messageId: "<brevo-1>" }), {
+      status: 201,
+      headers: { "content-type": "application/json" },
+    });
   };
 
   try {
@@ -411,34 +419,120 @@ test("POST /api/v1/campaigns/test merges sample tags and sends test email", asyn
     assert.equal(res.status, 200);
     assert.equal(res.json?.success, true);
     assert.equal(res.json?.message, "Test email sent successfully to tester@jervix.com");
-    assert.equal(sentMessages.length, 1);
-    assert.equal(sentMessages[0].to, "tester@jervix.com");
-    assert.deepEqual(sentMessages[0].from, { email: "bipin@jervix.com", name: "Bipin" });
-    assert.equal(sentMessages[0].subject, "Promo for Rohan Verma (FinScale Labs)");
-    assert.equal(sentMessages[0].html, "<p>Hello Rohan Verma, welcome to FinScale Labs</p>");
+    assert.equal(sentRequests.length, 1);
+    assert.equal(sentRequests[0].url, "https://api.brevo.com/v3/smtp/email");
+    assert.equal(sentRequests[0].headers["api-key"], "xkeysib-test-key");
+    assert.deepEqual(sentRequests[0].body.to, [{ email: "tester@jervix.com" }]);
+    assert.deepEqual(sentRequests[0].body.sender, { email: "bipin@jervix.com", name: "Bipin" });
+    assert.equal(sentRequests[0].body.subject, "Promo for Rohan Verma (FinScale Labs)");
+    assert.equal(sentRequests[0].body.htmlContent, "<p>Hello Rohan Verma, welcome to FinScale Labs</p>");
   } finally {
     restoreAdmin();
-    sgMail.send = originalSgSend;
+    globalThis.fetch = originalFetch;
+    if (prevBrevoKey !== undefined) process.env.BREVO_API_KEY = prevBrevoKey;
+  }
+});
+
+test("POST /api/v1/campaigns/test falls back to MAIL_FROM on Brevo 400 and surfaces combined transport error on failure", async () => {
+  const restoreAdmin = mockUserFindOne(adminUserRecord);
+  const originalFetch = globalThis.fetch;
+  const prevBrevoKey = process.env.BREVO_API_KEY;
+  const prevMailFrom = process.env.MAIL_FROM;
+  const prevSmtpHost = process.env.SMTP_HOST;
+  const prevMailHost = process.env.MAIL_HOST;
+  process.env.BREVO_API_KEY = "xkeysib-test-key";
+  process.env.MAIL_FROM = "info@jervix.com";
+
+  const attempts = [];
+  globalThis.fetch = async (url, options) => {
+    const body = JSON.parse(options.body);
+    attempts.push(body);
+    if (attempts.length === 1) {
+      return new Response(JSON.stringify({ message: "Sender not verified" }), {
+        status: 400,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    return new Response(JSON.stringify({ messageId: "<brevo-2>" }), {
+      status: 201,
+      headers: { "content-type": "application/json" },
+    });
+  };
+
+  try {
+    const token = signAccessToken(adminUserRecord._id, 0);
+    const retryRes = await invokeApp({
+      method: "POST",
+      url: "/api/v1/campaigns/test",
+      headers: { Authorization: `Bearer ${token}` },
+      body: {
+        testEmail: "tester@jervix.com",
+        senderName: "Marketing",
+        senderEmail: "unverified@jervix.com",
+        subject: "Promo",
+        htmlContent: "<p>Hi</p>",
+      },
+    });
+    assert.equal(retryRes.status, 200);
+    assert.equal(attempts.length, 2);
+    assert.deepEqual(attempts[1].sender, { email: "info@jervix.com", name: "Marketing" });
+
+    delete process.env.SMTP_HOST;
+    delete process.env.MAIL_HOST;
+    globalThis.fetch = async () =>
+      new Response(JSON.stringify({ message: "Key not found" }), {
+        status: 401,
+        headers: { "content-type": "application/json" },
+      });
+
+    const failRes = await invokeApp({
+      method: "POST",
+      url: "/api/v1/campaigns/test",
+      headers: { Authorization: `Bearer ${token}` },
+      body: {
+        testEmail: "tester@jervix.com",
+        subject: "Promo",
+        htmlContent: "<p>Hi</p>",
+      },
+    });
+    assert.equal(failRes.status, 502);
+    assert.match(failRes.json?.message || "", /Key not found/);
+  } finally {
+    restoreAdmin();
+    globalThis.fetch = originalFetch;
+    if (prevBrevoKey !== undefined) process.env.BREVO_API_KEY = prevBrevoKey;
+    process.env.MAIL_FROM = prevMailFrom;
+    if (prevSmtpHost !== undefined) process.env.SMTP_HOST = prevSmtpHost;
+    if (prevMailHost !== undefined) process.env.MAIL_HOST = prevMailHost;
   }
 });
 
 test("POST /api/v1/campaigns/send dispatches batch, isolates per-recipient failure, and handles >10kb payload", async () => {
   const restoreAdmin = mockUserFindOne(adminUserRecord);
-  const originalSgSend = sgMail.send;
+  const originalFetch = globalThis.fetch;
   const originalCreate = EmailCampaign.create;
   const originalFindByIdAndUpdate = EmailCampaign.findByIdAndUpdate;
+  const prevBrevoKey = process.env.BREVO_API_KEY;
   const prevSmtpHost = process.env.SMTP_HOST;
   const prevMailHost = process.env.MAIL_HOST;
+  process.env.BREVO_API_KEY = "xkeysib-test-key";
   delete process.env.SMTP_HOST;
   delete process.env.MAIL_HOST;
 
   const sentMessages = [];
-  sgMail.send = async (msg) => {
-    sentMessages.push(msg);
-    if (msg.to === "fail@acme.com") {
-      throw new Error("Mailbox unavailable");
+  globalThis.fetch = async (url, options) => {
+    const body = JSON.parse(options.body);
+    sentMessages.push(body);
+    if (body.to[0].email === "fail@acme.com") {
+      return new Response(JSON.stringify({ message: "Mailbox unavailable" }), {
+        status: 400,
+        headers: { "content-type": "application/json" },
+      });
     }
-    return [{ statusCode: 202 }];
+    return new Response(JSON.stringify({ messageId: "<brevo-ok>" }), {
+      status: 201,
+      headers: { "content-type": "application/json" },
+    });
   };
 
   let createdInitial = null;
@@ -493,13 +587,14 @@ test("POST /api/v1/campaigns/send dispatches batch, isolates per-recipient failu
       email: "fail@acme.com",
       businessName: "",
       status: "Failed",
-      detail: "Mailbox unavailable",
+      detail: "Email delivery failed — Brevo: Mailbox unavailable",
     });
   } finally {
     restoreAdmin();
-    sgMail.send = originalSgSend;
+    globalThis.fetch = originalFetch;
     EmailCampaign.create = originalCreate;
     EmailCampaign.findByIdAndUpdate = originalFindByIdAndUpdate;
+    if (prevBrevoKey !== undefined) process.env.BREVO_API_KEY = prevBrevoKey;
     if (prevSmtpHost !== undefined) process.env.SMTP_HOST = prevSmtpHost;
     if (prevMailHost !== undefined) process.env.MAIL_HOST = prevMailHost;
   }

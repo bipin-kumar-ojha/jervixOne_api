@@ -1,24 +1,13 @@
 // /services/mail.service.js
-import sgMail from "@sendgrid/mail";
 import nodemailer from "nodemailer";
 import dotenv from "dotenv";
 
 dotenv.config({ quiet: true });
 
-const getSendgridKey = () => process.env.SENDGRID_API_KEY;
-let configuredSendgridKey;
+const BREVO_API_URL = "https://api.brevo.com/v3/smtp/email";
 let smtpTransporter;
 
-const ensureSendgridApiKey = () => {
-  const key = getSendgridKey();
-  if (!key) {
-    throw new Error("SENDGRID_API_KEY is not configured");
-  }
-  if (configuredSendgridKey !== key) {
-    sgMail.setApiKey(key);
-    configuredSendgridKey = key;
-  }
-};
+const getBrevoApiKey = () => process.env.BREVO_API_KEY?.trim();
 
 const hasSmtpConfig = () => {
   return Boolean(
@@ -27,34 +16,42 @@ const hasSmtpConfig = () => {
   );
 };
 
+const parseEmailAddress = (value = "") => {
+  const emailMatch = String(value).match(/<([^>]+)>/);
+  return (emailMatch?.[1] || String(value)).trim();
+};
+
+const parseDisplayName = (value = "") => {
+  const match = String(value).match(/^\s*"?([^"<]+?)"?\s*<[^>]+>\s*$/);
+  return match?.[1]?.trim() || "";
+};
+
+const getDefaultSenderString = () =>
+  process.env.BREVO_FROM_EMAIL?.trim()
+  || process.env.MAIL_FROM?.trim()
+  || "";
+
 const getSender = (fromName, from) => {
   if (from) {
     if (typeof from === "object" && from.email) {
       return {
-        email: from.email,
-        ...(from.name || fromName ? { name: from.name || fromName } : {}),
+        email: from.email.trim(),
+        ...(from.name || fromName ? { name: (from.name || fromName).trim() } : {}),
       };
     }
 
     if (typeof from === "string") {
-      if (!fromName) return from;
-      const emailMatch = from.match(/<([^>]+)>/);
-      const email = emailMatch?.[1] || from;
-      return { email, name: fromName };
+      const email = parseEmailAddress(from);
+      const name = fromName?.trim() || parseDisplayName(from);
+      return name ? { email, name } : { email };
     }
   }
 
-  const envFrom = process.env.MAIL_FROM;
+  const envFrom = getDefaultSenderString();
+  const email = parseEmailAddress(envFrom);
+  const name = fromName?.trim() || process.env.BREVO_FROM_NAME?.trim() || parseDisplayName(envFrom);
 
-  if (!fromName) return envFrom;
-
-  const emailMatch = envFrom?.match(/<([^>]+)>/);
-  const email = emailMatch?.[1] || envFrom;
-
-  return {
-    email,
-    name: fromName,
-  };
+  return name ? { email, name } : { email };
 };
 
 const toSmtpFrom = (sender) => {
@@ -62,6 +59,22 @@ const toSmtpFrom = (sender) => {
     return sender.name ? { name: sender.name, address: sender.email } : sender.email;
   }
   return sender;
+};
+
+const normalizeRecipients = (to) => {
+  const list = Array.isArray(to) ? to : [to];
+  return list
+    .map((entry) => {
+      if (entry && typeof entry === "object" && entry.email) {
+        return {
+          email: entry.email.trim(),
+          ...(entry.name ? { name: entry.name.trim() } : {}),
+        };
+      }
+      const email = parseEmailAddress(entry);
+      return email ? { email } : null;
+    })
+    .filter(Boolean);
 };
 
 const getSmtpTransporter = () => {
@@ -104,12 +117,81 @@ const getMailMessage = ({ to, subject, html, from, fromName, replyTo }) => ({
   html,
 });
 
-const sendWithSendGrid = async (message) => {
-  ensureSendgridApiKey();
+const formatTransportError = (error) =>
+  error?.response?.body?.message
+  || error?.response?.body?.errors?.[0]?.message
+  || error?.message
+  || "Unknown error";
 
-  const response = await sgMail.send(message);
+const postBrevoEmail = async (apiKey, message) => {
+  const replyEmail = parseEmailAddress(message.replyTo);
+  const payload = {
+    sender: message.from,
+    to: normalizeRecipients(message.to),
+    ...(replyEmail ? { replyTo: { email: replyEmail } } : {}),
+    subject: message.subject,
+    htmlContent: message.html,
+  };
 
-  return response;
+  const response = await fetch(BREVO_API_URL, {
+    method: "POST",
+    headers: {
+      accept: "application/json",
+      "content-type": "application/json",
+      "api-key": apiKey,
+    },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(15000),
+  });
+
+  const responseText = await response.text();
+  let responseData = null;
+  try {
+    responseData = responseText ? JSON.parse(responseText) : null;
+  } catch {
+    responseData = null;
+  }
+
+  if (!response.ok) {
+    const error = new Error(
+      responseData?.message || responseData?.code || `Brevo API error (${response.status})`,
+    );
+    error.code = response.status;
+    error.response = { status: response.status, body: responseData || responseText };
+    throw error;
+  }
+
+  return responseData;
+};
+
+const sendWithBrevo = async (message, { fromName } = {}) => {
+  const apiKey = getBrevoApiKey();
+  if (!apiKey) {
+    throw new Error("BREVO_API_KEY is not configured");
+  }
+
+  try {
+    return await postBrevoEmail(apiKey, message);
+  } catch (error) {
+    const requestedEmail = message.from?.email;
+    const defaultFrom = getDefaultSenderString();
+    const verifiedEnvEmail = defaultFrom ? parseEmailAddress(defaultFrom) : "";
+
+    if (
+      (error?.code === 400 || error?.code === 403)
+      && verifiedEnvEmail
+      && requestedEmail
+      && requestedEmail.toLowerCase() !== verifiedEnvEmail.toLowerCase()
+    ) {
+      return postBrevoEmail(apiKey, {
+        ...message,
+        from: getSender(fromName),
+        replyTo: message.replyTo || requestedEmail,
+      });
+    }
+
+    throw error;
+  }
 };
 
 const sendWithSmtp = async (message) => {
@@ -126,26 +208,36 @@ const sendWithSmtp = async (message) => {
 };
 
 export const sendEmail = async ({ to, subject, html, from, fromName, replyTo }) => {
-  if (!from && !process.env.MAIL_FROM) {
-    throw new Error("MAIL_FROM is not configured");
+  if (!from && !getDefaultSenderString()) {
+    throw new Error("MAIL_FROM or BREVO_FROM_EMAIL is not configured");
   }
 
   const message = getMailMessage({ to, subject, html, from, fromName, replyTo });
 
   try {
-    return await sendWithSendGrid(message);
-  } catch (sendgridError) {
-    console.error("❌ SendGrid error:", sendgridError.response?.body || sendgridError.message);
+    return await sendWithBrevo(message, { fromName });
+  } catch (brevoError) {
+    const brevoDetail = formatTransportError(brevoError);
+    console.error("❌ Brevo error:", brevoError.response?.body || brevoError.message);
 
     if (!hasSmtpConfig()) {
-      throw sendgridError;
+      const error = new Error(`Email delivery failed — Brevo: ${brevoDetail}`);
+      error.statusCode = 502;
+      error.code = brevoError.code;
+      throw error;
     }
 
     try {
       return await sendWithSmtp(message);
     } catch (smtpError) {
+      const smtpDetail = formatTransportError(smtpError);
       console.error("❌ SMTP fallback error:", smtpError.response?.body || smtpError.message);
-      throw smtpError;
+      const combinedError = new Error(
+        `Email delivery failed — Brevo: ${brevoDetail}; SMTP: ${smtpDetail}`,
+      );
+      combinedError.statusCode = 502;
+      combinedError.code = smtpError.code || brevoError.code;
+      throw combinedError;
     }
   }
 };

@@ -94,9 +94,14 @@ export const applyMergeTags = (
 };
 
 const resolveSenderConfig = (body = {}) => {
-  const senderName = trimString(body.senderName) || "Jervix Technologies";
-  const senderEmail = trimString(body.senderEmail).toLowerCase() || "info@jervix.com";
+  const senderName = trimString(body.senderName)
+    || process.env.BREVO_FROM_NAME?.trim()
+    || "Jervix Technologies";
   const explicitEmail = trimString(body.senderEmail).toLowerCase();
+  const defaultEmail = process.env.BREVO_FROM_EMAIL?.trim().toLowerCase()
+    || process.env.MAIL_FROM?.trim().toLowerCase()
+    || "info@jervix.com";
+  const senderEmail = explicitEmail || defaultEmail;
 
   return {
     senderName,
@@ -244,7 +249,7 @@ export const sendTestCampaignEmail = asyncHandler(async (req, res) => {
 
   await sendEmail({
     to: testEmail,
-    from: sender.from || process.env.MAIL_FROM,
+    from: sender.from,
     fromName: sender.fromName,
     replyTo: sender.replyTo,
     subject: mergedSubject,
@@ -324,7 +329,7 @@ export const launchEmailCampaign = asyncHandler(async (req, res) => {
         try {
           await sendEmail({
             to: recipient.email,
-            from: sender.from || process.env.MAIL_FROM,
+            from: sender.from,
             fromName: sender.fromName,
             replyTo: sender.replyTo,
             subject: mergedSubject,
