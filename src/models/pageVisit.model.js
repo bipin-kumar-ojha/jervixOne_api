@@ -68,10 +68,45 @@ const pageVisitSchema = new mongoose.Schema(
       default: "",
     },
 
+    osVersion: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+
     deviceType: {
       type: String,
       trim: true,
       default: "",
+    },
+
+    deviceModel: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+
+    architecture: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+
+    cpuCores: {
+      type: Number,
+      default: null,
+    },
+
+    memoryGb: {
+      type: Number,
+      default: null,
+    },
+
+    systemName: {
+      type: String,
+      trim: true,
+      default: "",
+      index: true,
     },
 
     browserLabel: {
@@ -86,7 +121,20 @@ const pageVisitSchema = new mongoose.Schema(
       default: "",
     },
 
+    ipAddress: {
+      type: String,
+      trim: true,
+      default: "",
+      index: true,
+    },
+
     ip: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+
+    isp: {
       type: String,
       trim: true,
       default: "",
@@ -96,6 +144,7 @@ const pageVisitSchema = new mongoose.Schema(
       type: String,
       trim: true,
       default: "",
+      index: true,
     },
 
     region: {
@@ -110,6 +159,28 @@ const pageVisitSchema = new mongoose.Schema(
       default: "",
     },
 
+    postalCode: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+
+    latitude: {
+      type: Number,
+      default: null,
+    },
+
+    longitude: {
+      type: Number,
+      default: null,
+    },
+
+    locationSource: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+
     locationLabel: {
       type: String,
       trim: true,
@@ -117,6 +188,12 @@ const pageVisitSchema = new mongoose.Schema(
     },
 
     timezone: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+
+    language: {
       type: String,
       trim: true,
       default: "",
@@ -149,6 +226,7 @@ pageVisitSchema.index({ path: 1, visitedAt: -1 });
 pageVisitSchema.index({ path: 1, visitorId: 1 });
 pageVisitSchema.index({ locationLabel: 1, visitedAt: -1 });
 pageVisitSchema.index({ host: 1, visitedAt: -1 });
+pageVisitSchema.index({ systemName: 1, visitedAt: -1 });
 
 export const PageVisit = mongoose.model("PageVisit", pageVisitSchema);
 export default PageVisit;

@@ -50,7 +50,7 @@ import { balanceRouter as leaveBalanceRoutes, policyRouter as leavePolicyRoutes,
 
 const app = express();
 app.disable('x-powered-by');
-app.set("trust proxy", 1);
+app.set("trust proxy", true);
 app.use(
   helmet({
     contentSecurityPolicy: false, // usually handled by frontend

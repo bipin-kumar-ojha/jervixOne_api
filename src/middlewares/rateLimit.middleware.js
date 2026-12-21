@@ -5,6 +5,7 @@ export const loginRateLimiter = rateLimit({
   max: 10,
   standardHeaders: true,
   legacyHeaders: false,
+  validate: { trustProxy: false },
 
   keyGenerator: (req) => {
     const ip = ipKeyGenerator(req); // ✅ safe for IPv4 + IPv6
@@ -23,6 +24,7 @@ export const companyUploadRateLimiter = rateLimit({
   max: 30,
   standardHeaders: true,
   legacyHeaders: false,
+  validate: { trustProxy: false },
   keyGenerator: (req) => String(req.user?._id || ipKeyGenerator(req)),
   message: {
     success: false,
