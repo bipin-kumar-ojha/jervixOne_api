@@ -22,6 +22,7 @@ import "../models/demoRequest.model.js";
 import "../models/partner.model.js";
 import "../models/emailTemplate.model.js";
 import "../models/emailCampaign.model.js";
+import "../models/pageVisit.model.js";
 import "../models/attendance.model.js";
 import "../models/attendanceCorrection.model.js";
 import "../models/attendanceSettings.model.js";
