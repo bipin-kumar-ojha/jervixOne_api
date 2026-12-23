@@ -1,6 +1,14 @@
 import PageVisit from "../models/pageVisit.model.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { ApiError } from "../utils/ApiError.js";
+import {
+  clearBurstTrackerForTest,
+  getExcludedIps,
+  isInternalTrafficIgnored,
+  isLikelyBot,
+} from "../utils/botDetection.js";
+
+export { clearBurstTrackerForTest, isLikelyBot };
 
 const TIMEZONE_COUNTRY_HINTS = {
   "Asia/Kolkata": "India",
@@ -480,17 +488,45 @@ export const parseUserAgentInfo = (req) => {
   };
 };
 
-const nonLocalhostFilter = {
-  host: { $nin: LOCALHOST_HOSTS },
-  ipAddress: { $nin: LOCALHOST_IPS },
-  ip: { $nin: LOCALHOST_IPS },
+const getExcludedIpList = () => [...LOCALHOST_IPS, ...getExcludedIps()];
+
+const getBaseTrafficFilter = () => {
+  const excludedIps = getExcludedIpList();
+  return {
+    host: { $nin: LOCALHOST_HOSTS },
+    ipAddress: { $nin: excludedIps },
+    ip: { $nin: excludedIps },
+  };
 };
 
-const getVisitCounts = async (path = "") => {
+const resolveBotTypeFilter = (query = {}) => {
+  const type = trimString(query.type).toLowerCase();
+  const includeBots = trimString(String(query.includeBots ?? "")).toLowerCase() === "true";
+
+  if (type) {
+    if (type === "humans") return { isBot: { $ne: true } };
+    if (type === "bots") return { isBot: true };
+    if (type === "all") return {};
+    throw new ApiError(400, "type must be 'all', 'humans', or 'bots'");
+  }
+
+  if (includeBots) {
+    return {};
+  }
+
+  // Filter out automated bots/crawlers by default so real visitor metrics stay accurate.
+  return { isBot: { $ne: true } };
+};
+
+const getVisitCounts = async (path = "", query = {}) => {
   const normalizedPath = trimString(path);
+  const baseFilter = {
+    ...getBaseTrafficFilter(),
+    ...resolveBotTypeFilter(query),
+  };
   const pathMatch = normalizedPath
-    ? { ...nonLocalhostFilter, path: normalizedPath }
-    : { ...nonLocalhostFilter };
+    ? { ...baseFilter, path: normalizedPath }
+    : { ...baseFilter };
 
   const [pageVisits, pageUniqueIds, pageRepeatVisits, siteTotalVisits, siteRepeatVisits] =
     await Promise.all([
@@ -498,11 +534,11 @@ const getVisitCounts = async (path = "") => {
       PageVisit.distinct("visitorId", pathMatch),
       PageVisit.countDocuments(
         normalizedPath
-          ? { ...nonLocalhostFilter, path: normalizedPath, isPageRepeat: true }
-          : { ...nonLocalhostFilter, isRepeat: true },
+          ? { ...baseFilter, path: normalizedPath, isPageRepeat: true }
+          : { ...baseFilter, isRepeat: true },
       ),
-      PageVisit.countDocuments(nonLocalhostFilter),
-      PageVisit.countDocuments({ ...nonLocalhostFilter, isRepeat: true }),
+      PageVisit.countDocuments(baseFilter),
+      PageVisit.countDocuments({ ...baseFilter, isRepeat: true }),
     ]);
 
   return {
@@ -516,7 +552,8 @@ const getVisitCounts = async (path = "") => {
 
 export const buildDashboardMatch = (query = {}) => {
   const match = {
-    ...nonLocalhostFilter,
+    ...getBaseTrafficFilter(),
+    ...resolveBotTypeFilter(query),
   };
   const path = trimString(query.path);
   const search = trimString(query.search);
@@ -556,6 +593,7 @@ export const buildDashboardMatch = (query = {}) => {
       { os: regex },
       { deviceModel: regex },
       { deviceType: regex },
+      { botReason: regex },
       { visitorId: regex },
       { referrer: regex },
     ];
@@ -582,6 +620,13 @@ export const recordPageVisit = asyncHandler(async (req, res) => {
     });
   }
 
+  if (isInternalTrafficIgnored(req, ipAddress)) {
+    return res.status(200).json({
+      success: true,
+      ignored: "excluded",
+    });
+  }
+
   const path = trimString(req.body.path);
   const visitorId = trimString(req.body.visitorId);
 
@@ -596,10 +641,17 @@ export const recordPageVisit = asyncHandler(async (req, res) => {
   const referrer = trimString(req.body.referrer);
   const screen = trimString(req.body.screen);
 
-  const [location, priorSiteCount, priorPageCount] = await Promise.all([
-    resolveVisitGeolocation(req, ipAddress),
-    PageVisit.countDocuments({ ...nonLocalhostFilter, visitorId }),
-    PageVisit.countDocuments({ ...nonLocalhostFilter, visitorId, path }),
+  const location = await resolveVisitGeolocation(req, ipAddress);
+  const { isBot, botReason } = isLikelyBot(req, { ...location, ipAddress });
+
+  const repeatScopeFilter = {
+    ...getBaseTrafficFilter(),
+    isBot: isBot ? true : { $ne: true },
+  };
+
+  const [priorSiteCount, priorPageCount] = await Promise.all([
+    PageVisit.countDocuments({ ...repeatScopeFilter, visitorId }),
+    PageVisit.countDocuments({ ...repeatScopeFilter, visitorId, path }),
   ]);
 
   const ua = parseUserAgentInfo(req);
@@ -650,15 +702,19 @@ export const recordPageVisit = asyncHandler(async (req, res) => {
     referrer,
     screen,
     visitedAt: new Date(),
+    isBot,
+    botReason,
   });
 
   const counts = await getVisitCounts(path);
 
-  res.status(201).json({
+  res.status(200).json({
     success: true,
     data: {
       path,
       ...counts,
+      isBot,
+      botReason,
       visitNumber,
       pageVisitNumber,
       ipAddress,
@@ -686,7 +742,7 @@ export const recordPageVisit = asyncHandler(async (req, res) => {
 
 export const getVisitSummary = asyncHandler(async (req, res) => {
   const path = trimString(req.query.path);
-  const counts = await getVisitCounts(path);
+  const counts = await getVisitCounts(path, req.query);
 
   res.status(200).json({
     success: true,

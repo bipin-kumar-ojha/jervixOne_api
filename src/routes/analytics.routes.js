@@ -52,15 +52,32 @@ const recordVisitValidation = [
   body("isPageRepeat").optional().isBoolean().withMessage("isPageRepeat must be a boolean"),
   body("visitNumber").optional().isInt({ min: 1 }).withMessage("visitNumber must be a positive integer"),
   body("pageVisitNumber").optional().isInt({ min: 1 }).withMessage("pageVisitNumber must be a positive integer"),
+  body("webdriver").optional().isBoolean().withMessage("webdriver must be a boolean"),
+  body("ignoreInternal").optional().isBoolean().withMessage("ignoreInternal must be a boolean"),
+];
+
+const botFilterValidation = [
+  query("includeBots")
+    .optional({ values: "falsy" })
+    .isIn(["true", "false"])
+    .withMessage("includeBots must be 'true' or 'false'"),
+  query("type")
+    .optional({ values: "falsy" })
+    .trim()
+    .toLowerCase()
+    .isIn(["all", "humans", "bots"])
+    .withMessage("type must be 'all', 'humans', or 'bots'"),
 ];
 
 const summaryValidation = [
   query("path").optional().isString().trim(),
+  ...botFilterValidation,
 ];
 
 const dashboardValidation = [
   query("search").optional().isString().trim(),
   query("path").optional().isString().trim(),
+  ...botFilterValidation,
   query("days")
     .optional({ values: "falsy" })
     .custom((value) => {

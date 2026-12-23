@@ -216,6 +216,18 @@ const pageVisitSchema = new mongoose.Schema(
       default: Date.now,
       index: true,
     },
+
+    isBot: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+
+    botReason: {
+      type: String,
+      trim: true,
+      default: null,
+    },
   },
   {
     timestamps: true,
@@ -227,6 +239,7 @@ pageVisitSchema.index({ path: 1, visitorId: 1 });
 pageVisitSchema.index({ locationLabel: 1, visitedAt: -1 });
 pageVisitSchema.index({ host: 1, visitedAt: -1 });
 pageVisitSchema.index({ systemName: 1, visitedAt: -1 });
+pageVisitSchema.index({ isBot: 1, visitedAt: -1 });
 
 export const PageVisit = mongoose.model("PageVisit", pageVisitSchema);
 export default PageVisit;

@@ -21,8 +21,10 @@ const { User } = await import("../src/models/user.model.js");
 const { default: PageVisit } = await import("../src/models/pageVisit.model.js");
 const {
   buildDashboardMatch,
+  clearBurstTrackerForTest,
   clearGeoCacheForTest,
   extractClientIp,
+  isLikelyBot,
   lookupIpGeolocation,
   parseUserAgentInfo,
 } = await import("../src/controllers/analytics.controller.js");
@@ -126,6 +128,8 @@ test("Express app enables trust proxy and PageVisit schema defines enriched fiel
   assert.equal(doc.systemName, "Apple Mac (macOS 15 · Apple Silicon / ARM64)");
   assert.equal(doc.cpuCores, 8);
   assert.equal(doc.memoryGb, 16);
+  assert.equal(doc.isBot, false);
+  assert.equal(doc.botReason, null);
 
   const indexes = PageVisit.schema.indexes();
   assert.ok(indexes.some(([keys]) => keys.path === 1 && keys.visitedAt === -1));
@@ -133,6 +137,85 @@ test("Express app enables trust proxy and PageVisit schema defines enriched fiel
   assert.ok(indexes.some(([keys]) => keys.locationLabel === 1 && keys.visitedAt === -1));
   assert.ok(indexes.some(([keys]) => keys.host === 1 && keys.visitedAt === -1));
   assert.ok(indexes.some(([keys]) => keys.systemName === 1 && keys.visitedAt === -1));
+  assert.ok(indexes.some(([keys]) => keys.isBot === 1 && keys.visitedAt === -1));
+});
+
+test("isLikelyBot classifies headless browsers, crawler UAs, cloud ISPs, and direct burst traffic", () => {
+  clearBurstTrackerForTest();
+
+  assert.deepEqual(
+    isLikelyBot(
+      { headers: { "user-agent": "Mozilla/5.0 HeadlessChrome/130.0.0.0 Safari/537.36" }, body: {} },
+      {},
+    ),
+    { isBot: true, botReason: "headless_signature" },
+  );
+
+  for (const ua of [
+    "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)",
+    "WhatsApp/2.23.20.0 A",
+    "Googlebot/2.1 (+http://www.google.com/bot.html)",
+    "curl/8.7.1",
+    "python-requests/2.31.0",
+    "axios/1.7.7",
+  ]) {
+    assert.deepEqual(
+      isLikelyBot({ headers: { "user-agent": ua }, body: {} }, {}),
+      { isBot: true, botReason: "ua_match" },
+      `Expected ua_match for ${ua}`,
+    );
+  }
+
+  for (const isp of ["Amazon Data Services India", "Meta Platforms, Inc.", "Google LLC", "DigitalOcean, LLC", "Cloudflare, Inc."]) {
+    assert.deepEqual(
+      isLikelyBot(
+        { headers: { "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_0) Chrome/130.0.0.0" }, body: {} },
+        { isp },
+      ),
+      { isBot: true, botReason: "cloud_isp" },
+      `Expected cloud_isp for ${isp}`,
+    );
+  }
+
+  // Non-direct referrer does not trigger burst_rate even across 6 paths.
+  for (let i = 1; i <= 6; i += 1) {
+    assert.deepEqual(
+      isLikelyBot(
+        {
+          headers: { "user-agent": "Mozilla/5.0 Chrome/130.0.0.0", "cf-connecting-ip": "49.36.142.90" },
+          body: { path: `/p-${i}`, referrer: "https://google.com" },
+        },
+        { isp: "Reliance Jio" },
+      ),
+      { isBot: false, botReason: null },
+    );
+  }
+
+  // 6 distinct paths in 60s with Direct referrer triggers burst_rate on the 6th path.
+  for (let i = 1; i <= 5; i += 1) {
+    assert.deepEqual(
+      isLikelyBot(
+        {
+          headers: { "user-agent": "Mozilla/5.0 Chrome/130.0.0.0", "cf-connecting-ip": "49.36.142.91" },
+          body: { path: `/page-${i}`, referrer: "Direct" },
+        },
+        { isp: "Reliance Jio" },
+      ),
+      { isBot: false, botReason: null },
+    );
+  }
+  assert.deepEqual(
+    isLikelyBot(
+      {
+        headers: { "user-agent": "Mozilla/5.0 Chrome/130.0.0.0", "cf-connecting-ip": "49.36.142.91" },
+        body: { path: "/page-6", referrer: "" },
+      },
+      { isp: "Reliance Jio" },
+    ),
+    { isBot: true, botReason: "burst_rate" },
+  );
+
+  clearBurstTrackerForTest();
 });
 
 test("extractClientIp prioritizes proxy headers and strips ::ffff: IPv4-mapped prefix", () => {
@@ -295,8 +378,12 @@ test("POST /api/v1/analytics/visit ignores localhost, .local, and loopback IP wi
   }
 });
 
-test("POST /api/v1/analytics/visit enriches IP geo, system info, and prefers Browser Geolocation coordinates", async () => {
+test("POST /api/v1/analytics/visit enriches IP geo, system info, classifies bots without blocking, and ignores EXCLUDED_IPS", async () => {
   clearGeoCacheForTest();
+  clearBurstTrackerForTest();
+  const prevExcludedIps = process.env.EXCLUDED_IPS;
+  process.env.EXCLUDED_IPS = "203.0.113.99";
+
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async () =>
     new Response(
@@ -332,6 +419,32 @@ test("POST /api/v1/analytics/visit enriches IP geo, system info, and prefers Bro
   PageVisit.distinct = async () => ["v-42"];
 
   try {
+    const excludedByEnv = await invokeApp({
+      method: "POST",
+      url: "/api/v1/analytics/visit",
+      headers: {
+        origin: "https://www.jervix.com",
+        "cf-connecting-ip": "203.0.113.99",
+      },
+      body: { path: "/pricing", visitorId: "v-admin" },
+    });
+    assert.equal(excludedByEnv.status, 200);
+    assert.deepEqual(excludedByEnv.json, { success: true, ignored: "excluded" });
+
+    const excludedByHeader = await invokeApp({
+      method: "POST",
+      url: "/api/v1/analytics/visit",
+      headers: {
+        origin: "https://www.jervix.com",
+        "cf-connecting-ip": "49.36.142.88",
+        "x-analytics-ignore": "true",
+      },
+      body: { path: "/pricing", visitorId: "v-admin" },
+    });
+    assert.equal(excludedByHeader.status, 200);
+    assert.deepEqual(excludedByHeader.json, { success: true, ignored: "excluded" });
+    assert.equal(createdDocs.length, 0);
+
     const ipGeoRes = await invokeApp({
       method: "POST",
       url: "/api/v1/analytics/visit",
@@ -353,7 +466,9 @@ test("POST /api/v1/analytics/visit enriches IP geo, system info, and prefers Bro
       },
     });
 
-    assert.equal(ipGeoRes.status, 201);
+    assert.equal(ipGeoRes.status, 200);
+    assert.equal(ipGeoRes.json?.data?.isBot, false);
+    assert.equal(ipGeoRes.json?.data?.botReason, null);
     assert.equal(createdDocs[0].ipAddress, "49.36.142.88");
     assert.equal(createdDocs[0].isp, "Bharti Airtel");
     assert.equal(createdDocs[0].postalCode, "110001");
@@ -363,6 +478,8 @@ test("POST /api/v1/analytics/visit enriches IP geo, system info, and prefers Bro
     assert.equal(createdDocs[0].longitude, 77.209);
     assert.equal(createdDocs[0].systemName, "Apple Mac (macOS 15.0 · Apple Silicon / ARM64)");
     assert.equal(createdDocs[0].language, "en-IN");
+    assert.equal(createdDocs[0].isBot, false);
+    assert.equal(createdDocs[0].botReason, null);
 
     const browserGeoRes = await invokeApp({
       method: "POST",
@@ -380,14 +497,39 @@ test("POST /api/v1/analytics/visit enriches IP geo, system info, and prefers Bro
       },
     });
 
-    assert.equal(browserGeoRes.status, 201);
+    assert.equal(browserGeoRes.status, 200);
     assert.equal(createdDocs[1].locationSource, "Browser Geolocation");
     assert.equal(createdDocs[1].latitude, 12.9716);
     assert.equal(createdDocs[1].longitude, 77.5946);
     assert.equal(createdDocs[1].systemName, "Windows 11 PC · x64");
+
+    // Crawler / social preview bots return 200 OK and get logged with isBot=true.
+    const metaBotRes = await invokeApp({
+      method: "POST",
+      url: "/api/v1/analytics/visit",
+      headers: {
+        origin: "https://www.jervix.com",
+        "cf-connecting-ip": "49.36.142.88",
+        "user-agent": "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)",
+      },
+      body: { path: "/", visitorId: "meta-bot" },
+    });
+
+    assert.equal(metaBotRes.status, 200);
+    assert.equal(metaBotRes.json?.success, true);
+    assert.equal(metaBotRes.json?.data?.isBot, true);
+    assert.equal(metaBotRes.json?.data?.botReason, "ua_match");
+    assert.equal(createdDocs[2].isBot, true);
+    assert.equal(createdDocs[2].botReason, "ua_match");
   } finally {
     globalThis.fetch = originalFetch;
     clearGeoCacheForTest();
+    clearBurstTrackerForTest();
+    if (prevExcludedIps !== undefined) {
+      process.env.EXCLUDED_IPS = prevExcludedIps;
+    } else {
+      delete process.env.EXCLUDED_IPS;
+    }
     PageVisit.create = originals.create;
     PageVisit.countDocuments = originals.countDocuments;
     PageVisit.distinct = originals.distinct;
@@ -500,22 +642,50 @@ test("GET /api/v1/analytics/dashboard returns summary, dailyTrend, pages, locati
   }
 });
 
-test("buildDashboardMatch supports days=all, numeric days, search on enriched fields, and loopback exclusion", () => {
-  const allMatch = buildDashboardMatch({ days: "all", search: "Jio" });
-  assert.equal(allMatch.visitedAt, undefined);
-  assert.deepEqual(allMatch.host, { $nin: ["localhost", "127.0.0.1", "::1", "[::1]"] });
-  assert.deepEqual(allMatch.ipAddress, { $nin: ["127.0.0.1", "::1", "::ffff:127.0.0.1", "localhost"] });
-  assert.ok(allMatch.$or.some((clause) => clause.isp?.test("Jio")));
+test("buildDashboardMatch filters humans by default and supports includeBots, type, and EXCLUDED_IPS", () => {
+  const prevExcludedIps = process.env.EXCLUDED_IPS;
+  delete process.env.EXCLUDED_IPS;
 
-  const ipMatch = buildDashboardMatch({ days: "all", search: "49.36" });
-  assert.ok(ipMatch.$or.some((clause) => clause.ipAddress?.test("49.36.142.88")));
+  try {
+    const allMatch = buildDashboardMatch({ days: "all", search: "Jio" });
+    assert.equal(allMatch.visitedAt, undefined);
+    assert.deepEqual(allMatch.isBot, { $ne: true });
+    assert.deepEqual(allMatch.host, { $nin: ["localhost", "127.0.0.1", "::1", "[::1]"] });
+    assert.deepEqual(allMatch.ipAddress, { $nin: ["127.0.0.1", "::1", "::ffff:127.0.0.1", "localhost"] });
+    assert.ok(allMatch.$or.some((clause) => clause.isp?.test("Jio")));
 
-  const sevenMatch = buildDashboardMatch({ days: "7", path: "/about" });
-  assert.ok(sevenMatch.visitedAt.$gte instanceof Date);
-  assert.equal(sevenMatch.path, "/about");
+    const ipMatch = buildDashboardMatch({ days: "all", search: "49.36" });
+    assert.ok(ipMatch.$or.some((clause) => clause.ipAddress?.test("49.36.142.88")));
 
-  assert.throws(
-    () => buildDashboardMatch({ days: "invalid" }),
-    (err) => err.statusCode === 400,
-  );
+    const botsOnlyMatch = buildDashboardMatch({ type: "bots" });
+    assert.equal(botsOnlyMatch.isBot, true);
+
+    const includeBotsMatch = buildDashboardMatch({ includeBots: "true" });
+    assert.equal(includeBotsMatch.isBot, undefined);
+
+    const allTypeMatch = buildDashboardMatch({ type: "all" });
+    assert.equal(allTypeMatch.isBot, undefined);
+
+    process.env.EXCLUDED_IPS = "203.0.113.99, ::ffff:198.51.100.1";
+    const excludedMatch = buildDashboardMatch({ days: "7", path: "/about" });
+    assert.ok(excludedMatch.visitedAt.$gte instanceof Date);
+    assert.equal(excludedMatch.path, "/about");
+    assert.ok(excludedMatch.ipAddress.$nin.includes("203.0.113.99"));
+    assert.ok(excludedMatch.ipAddress.$nin.includes("198.51.100.1"));
+
+    assert.throws(
+      () => buildDashboardMatch({ days: "invalid" }),
+      (err) => err.statusCode === 400,
+    );
+    assert.throws(
+      () => buildDashboardMatch({ type: "robots" }),
+      (err) => err.statusCode === 400,
+    );
+  } finally {
+    if (prevExcludedIps !== undefined) {
+      process.env.EXCLUDED_IPS = prevExcludedIps;
+    } else {
+      delete process.env.EXCLUDED_IPS;
+    }
+  }
 });
