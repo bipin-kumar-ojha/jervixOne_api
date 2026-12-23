@@ -12,31 +12,12 @@ const MAX_PAGE_SIZE = 100;
 const CAREER_LEAD_TYPE = "career";
 const CLIENT_LEAD_TYPE = "client";
 const PRODUCT_LEAD_TYPE = "product";
-const CAREER_ROLES = [
-  "Internship Program",
-  "Business Development Executive Intern",
-  "Full Stack Developer Intern",
-  "Blockchain Developer Intern",
-  "Solidity Developer Intern",
-  "UI/UX Designer Intern",
-  "Social Media Marketing Intern",
-  "HR Intern",
-  "Account Intern",
-];
 const PRODUCT_ENQUIRY_TYPES = [
   "Jervix One demo",
   "Jervix One pricing",
   "Jervix One implementation",
   "Jervix One feature fit",
   "Custom product requirement",
-];
-const ORGANIZATION_SIZES = [
-  "1-10 employees",
-  "11-50 employees",
-  "51-200 employees",
-  "201-500 employees",
-  "500+ employees",
-  "Not sure yet",
 ];
 
 const escapeHtml = (value = "") => {
@@ -299,7 +280,8 @@ const getProductEnquiryTypeFromServiceInterest = (serviceInterest) => {
   if (!serviceInterest) return undefined;
 
   const normalizedServiceInterest = serviceInterest.trim();
-  return PRODUCT_ENQUIRY_TYPES.find((type) => normalizedServiceInterest.endsWith(type));
+  return PRODUCT_ENQUIRY_TYPES.find((type) => normalizedServiceInterest.endsWith(type))
+    || normalizedServiceInterest;
 };
 
 const normalizeProductDetails = (body, serviceInterest, projectBrief) => {
@@ -451,34 +433,10 @@ export const createWebsiteLead = asyncHandler(async (req, res) => {
   }
 
   if (
-    payload.leadType === CAREER_LEAD_TYPE
-    && payload.serviceInterest
-    && !CAREER_ROLES.includes(payload.serviceInterest)
-  ) {
-    throw new ApiError(400, "Invalid career role");
-  }
-
-  if (
     payload.leadType === PRODUCT_LEAD_TYPE
     && !payload.productDetails?.enquiryType
   ) {
     throw new ApiError(400, "Enquiry type is required");
-  }
-
-  if (
-    payload.leadType === PRODUCT_LEAD_TYPE
-    && payload.productDetails?.enquiryType
-    && !PRODUCT_ENQUIRY_TYPES.includes(payload.productDetails.enquiryType)
-  ) {
-    throw new ApiError(400, "Invalid product enquiry type");
-  }
-
-  if (
-    payload.leadType === PRODUCT_LEAD_TYPE
-    && payload.productDetails?.organizationSize
-    && !ORGANIZATION_SIZES.includes(payload.productDetails.organizationSize)
-  ) {
-    throw new ApiError(400, "Invalid organization size");
   }
 
   if (payload.leadType === CAREER_LEAD_TYPE) {
