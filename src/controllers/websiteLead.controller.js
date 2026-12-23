@@ -12,6 +12,7 @@ const MAX_PAGE_SIZE = 100;
 const CAREER_LEAD_TYPE = "career";
 const CLIENT_LEAD_TYPE = "client";
 const PRODUCT_LEAD_TYPE = "product";
+const escapeRegex = (value = "") => String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const PRODUCT_ENQUIRY_TYPES = [
   "Jervix One demo",
   "Jervix One pricing",
@@ -412,12 +413,47 @@ const buildLeadFilters = (query) => {
   }
 
   if (query.search) {
-    const search = query.search.trim();
+    const searchRegex = new RegExp(escapeRegex(query.search.trim()), "i");
     filters.$or = [
-      { organizationName: { $regex: search, $options: "i" } },
-      { name: { $regex: search, $options: "i" } },
-      { email: { $regex: search, $options: "i" } },
-      { phone: { $regex: search, $options: "i" } },
+      { organizationName: searchRegex },
+      { name: searchRegex },
+      { email: searchRegex },
+      { phone: searchRegex },
+    ];
+  }
+
+  return filters;
+};
+
+export const buildProductLeadFilters = (query = {}) => {
+  const filters = {};
+
+  if (query.status) {
+    if (!LEAD_STATUSES.includes(query.status)) {
+      throw new ApiError(400, "Invalid lead status");
+    }
+    filters.status = query.status;
+  }
+
+  if (typeof query.productName === "string" && query.productName.trim()) {
+    filters.productName = new RegExp(`^${escapeRegex(query.productName.trim())}$`, "i");
+  }
+
+  if (typeof query.enquiryType === "string" && query.enquiryType.trim()) {
+    filters.enquiryType = new RegExp(`^${escapeRegex(query.enquiryType.trim())}$`, "i");
+  }
+
+  if (typeof query.search === "string" && query.search.trim()) {
+    const searchRegex = new RegExp(escapeRegex(query.search.trim()), "i");
+    filters.$or = [
+      { productName: searchRegex },
+      { enquiryType: searchRegex },
+      { organizationName: searchRegex },
+      { name: searchRegex },
+      { email: searchRegex },
+      { phone: searchRegex },
+      { requirement: searchRegex },
+      { serviceInterest: searchRegex },
     ];
   }
 
@@ -483,27 +519,149 @@ export const createWebsiteLead = asyncHandler(async (req, res) => {
 });
 
 export const getWebsiteLeads = asyncHandler(async (req, res) => {
+  const leadType = typeof req.query.leadType === "string" ? req.query.leadType.trim().toLowerCase() : "";
+  if (leadType === PRODUCT_LEAD_TYPE) {
+    return getProductLeads(req, res);
+  }
+
   const { page, limit, skip } = getPagination(req.query);
   const filters = buildLeadFilters(req.query);
+  const Model = leadType === CAREER_LEAD_TYPE ? CandidateLead : WebsiteLead;
 
-  const [websiteLeads, total] = await Promise.all([
-    WebsiteLead.find(filters)
+  const [leads, total] = await Promise.all([
+    Model.find(filters)
       .sort({ createdAt: -1 })
       .skip(skip)
       .limit(limit)
       .lean(),
-    WebsiteLead.countDocuments(filters),
+    Model.countDocuments(filters),
   ]);
 
   res.status(200).json({
     success: true,
-    data: websiteLeads,
+    total,
+    data: leads,
     pagination: {
       page,
       limit,
       total,
       pages: Math.ceil(total / limit),
     },
+  });
+});
+
+export const getProductLeads = asyncHandler(async (req, res) => {
+  const { page, limit, skip } = getPagination(req.query);
+  const filters = buildProductLeadFilters(req.query);
+
+  const [productLeads, total] = await Promise.all([
+    ProductLead.find(filters)
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean(),
+    ProductLead.countDocuments(filters),
+  ]);
+
+  res.status(200).json({
+    success: true,
+    total,
+    data: productLeads,
+    pagination: {
+      page,
+      limit,
+      total,
+      pages: Math.ceil(total / limit),
+    },
+  });
+});
+
+export const getAllProductLeads = asyncHandler(async (req, res) => {
+  const filters = buildProductLeadFilters(req.query);
+
+  const productLeads = await ProductLead.find(filters)
+    .sort({ createdAt: -1 })
+    .lean();
+
+  res.status(200).json({
+    success: true,
+    total: productLeads.length,
+    data: productLeads,
+  });
+});
+
+export const getProductLeadById = asyncHandler(async (req, res) => {
+  ensureObjectId(req.params.id);
+
+  const productLead = await ProductLead.findById(req.params.id).lean();
+  if (!productLead) {
+    throw new ApiError(404, "Product enquiry not found");
+  }
+
+  res.status(200).json({ success: true, data: productLead });
+});
+
+export const updateProductLead = asyncHandler(async (req, res) => {
+  ensureObjectId(req.params.id);
+
+  const updates = {};
+  const editableFields = [
+    "productName",
+    "enquiryType",
+    "organizationName",
+    "organizationSize",
+    "name",
+    "email",
+    "phone",
+    "timeline",
+    "requirement",
+    "serviceInterest",
+    "projectBrief",
+  ];
+
+  for (const field of editableFields) {
+    if (typeof req.body[field] === "string" && req.body[field].trim()) {
+      updates[field] = field === "email"
+        ? req.body[field].trim().toLowerCase()
+        : req.body[field].trim();
+    }
+  }
+
+  if (req.body.status !== undefined) {
+    if (!LEAD_STATUSES.includes(req.body.status)) {
+      throw new ApiError(400, "Invalid lead status");
+    }
+    updates.status = req.body.status;
+  }
+
+  if (Object.keys(updates).length === 0) {
+    throw new ApiError(400, "At least one field must be provided for update");
+  }
+
+  const productLead = await ProductLead.findByIdAndUpdate(
+    req.params.id,
+    updates,
+    { new: true, runValidators: true },
+  );
+
+  if (!productLead) {
+    throw new ApiError(404, "Product enquiry not found");
+  }
+
+  res.status(200).json({ success: true, data: productLead });
+});
+
+export const deleteProductLead = asyncHandler(async (req, res) => {
+  ensureObjectId(req.params.id);
+
+  const productLead = await ProductLead.findByIdAndDelete(req.params.id);
+  if (!productLead) {
+    throw new ApiError(404, "Product enquiry not found");
+  }
+
+  res.status(200).json({
+    success: true,
+    message: "Product enquiry deleted successfully",
   });
 });
 

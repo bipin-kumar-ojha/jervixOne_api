@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import { PassThrough } from "node:stream";
 import test from "node:test";
+import jwt from "jsonwebtoken";
 
 process.env.NODE_ENV ||= "test";
 process.env.PORT ||= "0";
@@ -15,8 +16,22 @@ process.env.CLOUDINARY_API_KEY ||= "test-key";
 process.env.CLOUDINARY_API_SECRET ||= "test-secret";
 
 const { default: app } = await import("../src/app.js");
+const { env } = await import("../src/config/env.js");
+const { User } = await import("../src/models/user.model.js");
 const { default: ProductLead } = await import("../src/models/productLead.model.js");
 const { default: CandidateLead } = await import("../src/models/candidateLead.model.js");
+
+const signAccessToken = (userId, tv = 0) =>
+  jwt.sign(
+    { sub: userId, tv, type: "access" },
+    env.jwtSecret,
+    {
+      expiresIn: "15m",
+      issuer: "jervix-api",
+      audience: "jervix-app",
+      algorithm: "HS256",
+    },
+  );
 
 const invokeApp = ({ method = "POST", url = "/", headers = {}, body } = {}) =>
   new Promise((resolve, reject) => {
@@ -65,6 +80,24 @@ const invokeApp = ({ method = "POST", url = "/", headers = {}, body } = {}) =>
       req.push(null);
     });
   });
+
+const mockUserFindOne = (userRecord) => {
+  const original = User.findOne;
+  User.findOne = () => ({
+    select() {
+      return this;
+    },
+    populate() {
+      return this;
+    },
+    async lean() {
+      return userRecord;
+    },
+  });
+  return () => {
+    User.findOne = original;
+  };
+};
 
 test("POST /api/website-leads accepts arbitrary frontend options for product and career leads", async () => {
   const originalProductCreate = ProductLead.create;
@@ -148,5 +181,122 @@ test("POST /api/website-leads accepts arbitrary frontend options for product and
     if (prevBrevoKey !== undefined) process.env.BREVO_API_KEY = prevBrevoKey;
     if (prevSmtpHost !== undefined) process.env.SMTP_HOST = prevSmtpHost;
     if (prevMailHost !== undefined) process.env.MAIL_HOST = prevMailHost;
+  }
+});
+
+test("Product enquiry GET, PATCH, and DELETE endpoints enforce auth and return ProductLead records", async () => {
+  for (const path of [
+    "/api/website-leads/products",
+    "/api/website-leads/products/all",
+    "/api/website-leads/product-leads",
+    "/api/v1/product-leads",
+    "/api/product-leads",
+    "/api/product-leads/all",
+  ]) {
+    const unauth = await invokeApp({ method: "GET", url: path });
+    assert.equal(unauth.status, 401, `Expected 401 for ${path}`);
+  }
+
+  const restoreUser = mockUserFindOne({
+    _id: "6b213e1ff1f5b2027d9bcc19",
+    email: "admin@jervix.com",
+    tokenVersion: 0,
+    organizationId: "6a5bad78359063372d85414c",
+    role: { name: "Super Admin", permissions: [], isSystem: true },
+  });
+
+  const sampleProductLeads = [
+    {
+      _id: "665200000000000000000301",
+      productName: "Jervix One",
+      enquiryType: "Enterprise Custom Deployment",
+      organizationName: "Acme Corp",
+      name: "Jane Doe",
+      email: "jane@acme.com",
+      phone: "+91 9876543210",
+      status: "new",
+    },
+  ];
+
+  const originals = {
+    find: ProductLead.find,
+    countDocuments: ProductLead.countDocuments,
+    findByIdAndUpdate: ProductLead.findByIdAndUpdate,
+    findByIdAndDelete: ProductLead.findByIdAndDelete,
+  };
+
+  let capturedFilters = [];
+  ProductLead.find = (filters) => {
+    capturedFilters.push(filters);
+    return {
+      sort() { return this; },
+      skip() { return this; },
+      limit() { return this; },
+      async lean() { return sampleProductLeads; },
+    };
+  };
+  ProductLead.countDocuments = async () => sampleProductLeads.length;
+  ProductLead.findByIdAndUpdate = async (id, updates) =>
+    id === "665200000000000000000301" ? { ...sampleProductLeads[0], ...updates } : null;
+  ProductLead.findByIdAndDelete = async (id) =>
+    id === "665200000000000000000301" ? sampleProductLeads[0] : null;
+
+  try {
+    const token = signAccessToken("6b213e1ff1f5b2027d9bcc19", 0);
+    const headers = { Authorization: `Bearer ${token}` };
+
+    for (const path of [
+      "/api/website-leads?leadType=product&status=new&search=Acme",
+      "/api/website-leads/products?status=new",
+      "/api/website-leads/product-leads",
+      "/api/v1/product-leads",
+      "/api/product-leads",
+    ]) {
+      const res = await invokeApp({ method: "GET", url: path, headers });
+      assert.equal(res.status, 200, `Expected 200 for ${path}`);
+      assert.equal(res.json?.success, true);
+      assert.equal(res.json?.total, 1);
+      assert.deepEqual(res.json?.data, sampleProductLeads);
+      assert.equal(res.json?.pagination?.total, 1);
+    }
+
+    for (const allPath of [
+      "/api/website-leads/products/all",
+      "/api/website-leads/product-leads/all",
+      "/api/v1/product-leads/all",
+      "/api/product-leads/all",
+    ]) {
+      const res = await invokeApp({ method: "GET", url: allPath, headers });
+      assert.equal(res.status, 200, `Expected 200 for ${allPath}`);
+      assert.equal(res.json?.success, true);
+      assert.equal(res.json?.total, 1);
+      assert.deepEqual(res.json?.data, sampleProductLeads);
+    }
+
+    assert.equal(capturedFilters[0].status, "new");
+    assert.ok(capturedFilters[0].$or.some((clause) => clause.organizationName?.test("Acme")));
+
+    const patchRes = await invokeApp({
+      method: "PATCH",
+      url: "/api/product-leads/665200000000000000000301",
+      headers,
+      body: { status: "contacted" },
+    });
+    assert.equal(patchRes.status, 200);
+    assert.equal(patchRes.json?.data?.status, "contacted");
+
+    const delRes = await invokeApp({
+      method: "DELETE",
+      url: "/api/website-leads/products/665200000000000000000301",
+      headers,
+    });
+    assert.equal(delRes.status, 200);
+    assert.equal(delRes.json?.success, true);
+  } finally {
+    restoreUser();
+    ProductLead.find = originals.find;
+    ProductLead.countDocuments = originals.countDocuments;
+    ProductLead.findByIdAndUpdate = originals.findByIdAndUpdate;
+    ProductLead.findByIdAndDelete = originals.findByIdAndDelete;
   }
 });

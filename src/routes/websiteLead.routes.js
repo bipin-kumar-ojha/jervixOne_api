@@ -11,11 +11,17 @@ const leadIdParamValidation = [
 ];
 
 const leadListValidation = [
+  query("leadType")
+    .optional({ values: "falsy" })
+    .isIn(["client", "career", "product"])
+    .withMessage("Lead type must be client, career, or product"),
   query("status")
-    .optional()
+    .optional({ values: "falsy" })
     .isIn(["new", "contacted", "converted", "closed"])
     .withMessage("Invalid lead status"),
-  query("search").optional().trim().isLength({ min: 1 }).withMessage("Search cannot be empty"),
+  query("productName").optional({ values: "falsy" }).isString().trim(),
+  query("enquiryType").optional({ values: "falsy" }).isString().trim(),
+  query("search").optional({ values: "falsy" }).trim().isLength({ min: 1 }).withMessage("Search cannot be empty"),
   query("page").optional().isInt({ min: 1 }).withMessage("Page must be a positive number"),
   query("limit").optional().isInt({ min: 1, max: 100 }).withMessage("Limit must be between 1 and 100"),
 ];
@@ -147,6 +153,70 @@ router.get(
 );
 
 router.get(
+  "/products/all",
+  authMiddleware,
+  leadListValidation,
+  validateRequest,
+  websiteLeadController.getAllProductLeads,
+);
+
+router.get(
+  "/products",
+  authMiddleware,
+  leadListValidation,
+  validateRequest,
+  websiteLeadController.getProductLeads,
+);
+
+router.get(
+  "/product-leads/all",
+  authMiddleware,
+  leadListValidation,
+  validateRequest,
+  websiteLeadController.getAllProductLeads,
+);
+
+router.get(
+  "/product-leads",
+  authMiddleware,
+  leadListValidation,
+  validateRequest,
+  websiteLeadController.getProductLeads,
+);
+
+router.get(
+  "/products/:id",
+  authMiddleware,
+  leadIdParamValidation,
+  validateRequest,
+  websiteLeadController.getProductLeadById,
+);
+
+router.patch(
+  "/products/:id",
+  authMiddleware,
+  updateLeadValidation,
+  validateRequest,
+  websiteLeadController.updateProductLead,
+);
+
+router.put(
+  "/products/:id",
+  authMiddleware,
+  updateLeadValidation,
+  validateRequest,
+  websiteLeadController.updateProductLead,
+);
+
+router.delete(
+  "/products/:id",
+  authMiddleware,
+  leadIdParamValidation,
+  validateRequest,
+  websiteLeadController.deleteProductLead,
+);
+
+router.get(
   "/:id",
   authMiddleware,
   leadIdParamValidation,
@@ -168,6 +238,56 @@ router.delete(
   leadIdParamValidation,
   validateRequest,
   websiteLeadController.deleteWebsiteLead,
+);
+
+export const productLeadRouter = express.Router();
+
+productLeadRouter.get(
+  "/all",
+  authMiddleware,
+  leadListValidation,
+  validateRequest,
+  websiteLeadController.getAllProductLeads,
+);
+
+productLeadRouter.get(
+  "/",
+  authMiddleware,
+  leadListValidation,
+  validateRequest,
+  websiteLeadController.getProductLeads,
+);
+
+productLeadRouter.get(
+  "/:id",
+  authMiddleware,
+  leadIdParamValidation,
+  validateRequest,
+  websiteLeadController.getProductLeadById,
+);
+
+productLeadRouter.patch(
+  "/:id",
+  authMiddleware,
+  updateLeadValidation,
+  validateRequest,
+  websiteLeadController.updateProductLead,
+);
+
+productLeadRouter.put(
+  "/:id",
+  authMiddleware,
+  updateLeadValidation,
+  validateRequest,
+  websiteLeadController.updateProductLead,
+);
+
+productLeadRouter.delete(
+  "/:id",
+  authMiddleware,
+  leadIdParamValidation,
+  validateRequest,
+  websiteLeadController.deleteProductLead,
 );
 
 export default router;
